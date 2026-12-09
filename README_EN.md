@@ -10,7 +10,7 @@ Built around a ReAct Agent, Artoo lets the LLM autonomously orchestrate keyword 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-green.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://react.dev/)
-[![Milvus](https://img.shields.io/badge/Milvus-2.4+-00a1ea.svg)](https://milvus.io/)
+[![Milvus](https://img.shields.io/badge/Milvus-2.5+-00a1ea.svg)](https://milvus.io/)
 
 | [简体中文](./README.md) | **English** |
 
@@ -109,7 +109,7 @@ Fully modular from parsing, vectorization, and retrieval to LLM inference — ev
 | Structure-Aware Chunking | Splits by logical structure, protects tables as whole blocks, parent (context) / child (precise) chunk mapping |
 | Three-Way Hybrid Retrieval | Dense + Sparse + BM25, RRF fusion + Rerank + MMR + parent-chunk expansion |
 | Knowledge Graph (optional) | A "three-step extraction" pipeline (entities → relations → events) runs asynchronously after ingestion, joining RRF as a fourth route. Event-centric recall treats each chunk's full events (subject-verb-object + time/place) as a first-class retrieval unit, dual-written to Neo4j event nodes (strong multi-hop traversal) and a dedicated Milvus event vector collection (`kb_event_<kb_id>`, vector recall), aligned by `event_id`. Seeds come from dual entry points (A: event vector ANN; B: query → entity → `(:Entity)<-[:MENTIONS]-(:Event)`), then multi-hop expand → coarse rank → back-fetch related chunks — well suited for cross-document multi-hop QA. An `enable_events` toggle switches between the new "event-centric" and the legacy "entity-bridge" recall for A/B benchmarking. The force-directed graph supports an entity/event dual-layer (`include_events=true`, distinguished by `node_type`) with overview / neighbor drill-down / type filtering / entity detail tracing, and the document detail page lists extracted events (title / summary / related entities). Controlled by global and per-KB toggles, off by default with zero extra cost; degrades gracefully (graph store unavailable → empty; event collection unavailable → skip entry A and use B only; no seed events → community summaries may still return alone) without affecting the main pipeline |
-| Async Pipeline | Redis Stream task queue + independent Worker, API decoupled from processing, resumable |
+| Async Pipeline | Redis Stream fair queues + independent document and session Workers, API decoupled from processing with PEL recovery |
 | Retrieval Testing | Dedicated retrieval-only page (no LLM generation) that visualizes the three-way recall / RRF / Rerank / MMR pipeline and multi-dimensional scores, built for tuning |
 
 **Integrations & Extensions**
@@ -120,7 +120,7 @@ Fully modular from parsing, vectorization, and retrieval to LLM inference — ev
 | Embedding / Rerank | Any OpenAI-compatible remote service (TEI / Infinity / vLLM), hot-swappable via frontend |
 | OCR | TextIn / generic external API (remote); multi-provider with default + fallback auto-switching |
 | ASR | OpenAI-compatible speech recognition (/v1/audio/transcriptions); audio files auto-transcribed and indexed, multi-provider with default + fallback auto-switching |
-| Vector DB | Milvus 2.4+ (dense + sparse vectors) |
+| Vector DB | Milvus 2.5+ (dense + sparse + BM25 vectors) |
 | MCP | Exposes KB capabilities (MCP Server) and integrates remote MCP tools (discovery + auto-registration) |
 | Skills | Progressive Disclosure loading — read full SKILL.md instructions on demand |
 
@@ -185,13 +185,13 @@ cp backend/.env.example backend/.env
 ```bash
 make infra     # 1. start infra (Milvus + PostgreSQL + Redis), ports exposed to host
 make install   # 2. install deps, auto-creates .venv
-make dev       # 3. start API + Worker + frontend in parallel
+make dev       # 3. start API + document Worker + session Worker + frontend
 ```
 
 </details>
 
 <details>
-<summary><b>Windows (PowerShell) — three terminals</b></summary>
+<summary><b>Windows (PowerShell) — four terminals</b></summary>
 
 No `make` on Windows; run the steps manually (infra still via Docker):
 
@@ -206,14 +206,17 @@ pip install --upgrade pip
 pip install -r backend/requirements.txt
 cd frontend; npm install; cd ..
 
-# 3. Start in three terminals
+# 3. Start in four terminals
 # Terminal 1: API (port must be 8000 — the frontend proxy hardcodes it)
 cd backend; python -m uvicorn app.main:app --reload --port 8000
 
-# Terminal 2: Worker
+# Terminal 2: Document Worker
 cd backend; python -m app.worker_main
 
-# Terminal 3: Frontend
+# Terminal 3: Session Upload Worker
+cd backend; python -m app.session_upload.worker_main
+
+# Terminal 4: Frontend
 cd frontend; npm run dev
 ```
 
@@ -318,14 +321,14 @@ User query → (if history) resolve coreferences, redact prior KB results to for
   └─ Exception → degrade to the hybrid fast path
 ```
 
-For details on tools, prompts, context management, and chunking, see the [Technical Architecture](./ARCHITECTURE_EN.md).
+For system boundaries, tools, retrieval, context management, and runtime behavior, see [Architecture](./ARCHITECTURE_EN.md). The full design for admission, queues, Worker execution, states, retries, and deletion is in [File Processing Lifecycle](./docs/architecture/file-processing-lifecycle.en.md).
 
 ## 🔧 Tech Stack
 
 | Component | Choice |
 |-----------|--------|
 | Backend | FastAPI + Uvicorn |
-| Vector Database | Milvus 2.4+ |
+| Vector Database | Milvus 2.5+ |
 | Relational Database | PostgreSQL 16 |
 | Task Queue | Redis Stream |
 | Frontend | React 18 + TypeScript + Tailwind CSS v4 |
@@ -370,9 +373,10 @@ artoo/
 
 ```bash
 make install            # Install all dependencies (auto-creates .venv)
-make dev                # Start frontend + backend + Worker
+make dev                # Start frontend + backend + document and session Workers
 make dev-backend        # API only
-make dev-worker         # Worker only
+make dev-worker         # Document Worker only
+make dev-session-worker # Session Upload Worker only
 make dev-frontend       # Frontend only
 make infra              # Start infrastructure (Milvus + Redis + PostgreSQL)
 make infra-down         # Stop infrastructure
@@ -390,7 +394,11 @@ See [Packaging & Deployment](#-packaging--deployment-production--offline-intrane
 
 | Document | Description |
 |----------|-------------|
-| [Technical Architecture](./ARCHITECTURE_EN.md) | ReAct engine, tool layer, context management, chunking, OCR extension |
+| [Architecture](./ARCHITECTURE_EN.md) | Current system overview, module boundaries, data ownership, Agent and retrieval flows |
+| [File Processing Lifecycle](./docs/architecture/file-processing-lifecycle.en.md) | Admission, fair queues, Worker execution, states, retries, and deletion |
+| [Session Upload Fair Queue](./docs/session-upload-fair-queue.md) | Dedicated Session Worker, deployment, observability, migration, rollback |
+| [Open API](./artoo-open-api.md) | REST, SSE, WebSocket, and MCP contracts |
+| [Deployment](./deploy/DEPLOY.md) | Production deployment, upgrades, backup, and troubleshooting |
 
 ## 🗺️ Roadmap
 
@@ -402,7 +410,7 @@ See [Packaging & Deployment](#-packaging--deployment-production--offline-intrane
 
 ## 🧭 Developer Guide
 
-Fast development mode requires no Docker rebuilds: run `make infra` for infrastructure, then `make dev-backend`, `make dev-worker`, and `make dev-frontend` separately. The backend supports `--reload` hot-reload and the frontend uses Vite hot module replacement. On Windows there is no `make` — start the three processes manually as shown under Quick Start → Windows.
+Fast development mode requires no Docker rebuilds: run `make infra` for infrastructure, then `make dev-backend`, `make dev-worker`, `make dev-session-worker`, and `make dev-frontend` separately. The backend supports `--reload` hot-reload and the frontend uses Vite hot module replacement. On Windows there is no `make`; start the four processes manually as shown under Quick Start → Windows.
 
 ## 🤝 Contributing
 

@@ -3,6 +3,8 @@
 > 状态：已实现
 >
 > 更新日期：2026-12-09
+>
+> 关联文档：[Artoo 设计文档](../ARCHITECTURE.md) · [文件处理生命周期](architecture/file-processing-lifecycle.zh.md) · [Open API](../artoo-open-api.md)
 
 本文是会话附件公平调度、独立 Worker、容量配置和生产迁移的运行手册。
 

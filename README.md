@@ -10,7 +10,7 @@ Artoo 以 ReAct Agent 为核心，让大模型自主编排关键词检索、语�
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-green.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://react.dev/)
-[![Milvus](https://img.shields.io/badge/Milvus-2.4+-00a1ea.svg)](https://milvus.io/)
+[![Milvus](https://img.shields.io/badge/Milvus-2.5+-00a1ea.svg)](https://milvus.io/)
 
 | **简体中文** | [English](./README_EN.md) |
 
@@ -110,7 +110,7 @@ Artoo 以 ReAct Agent 为核心，让大模型自主编排关键词检索、语�
 | 结构感知切片 | 按文档逻辑结构切分，表格整块保护，父块（上下文）/ 子块（精检）映射 |
 | 三路混合检索 | Dense 语义 + Sparse 稀疏 + BM25 全文，RRF 融合 + Rerank + MMR + 父块扩展 |
 | 知识图谱（可选） | 文档入库后异步「三步抽取」实体 → 关系 → 事件，作为第四路并入 RRF。事件中心召回：从每个 chunk 抽取「主谓宾 + 时地」齐全的事件为一等检索单元，双写 Neo4j 事件节点（多跳遍历强）+ Milvus 事件向量集合（向量召回），经「入口A 事件向量召回 + 入口B 实体桥接事件」双种子入口 → 多跳扩展 → 粗排 → 回取关联 chunk，胜任跨文档多跳问答。支持 `enable_events` 开关切换「事件中心（新）」与「纯实体桥接（旧）」两态做 A/B 基准；力导向图支持「实体 / 事件」双层节点（`include_events=true` 显式并入，`node_type` 区分）、总览 / 邻居钻取 / 类型过滤 / 实体详情溯源，文档详情页可查看抽取事件（标题 / 摘要 / 关联实体）。全局与 KB 级双开关控制，默认整体关闭、零额外成本，故障自动降级（图存储不可用 → 返回空；事件集合不可用 → 入口A 跳过仅走入口B；事件未抽到 → 社区摘要仍可单独返回）不影响主链路 |
-| 异步 Pipeline | Redis Stream 任务队列 + 独立 Worker，API 与处理解耦，断点续处理 |
+| 异步 Pipeline | Redis Stream 公平任务队列 + 独立文档 Worker / 会话附件 Worker，API 与处理解耦，支持 PEL 恢复与断点续处理 |
 | 检索测试 | 独立检索测试页（纯检索，不经过大模型），可视化三路召回 / RRF / Rerank / MMR 链路与多维分数，专为调参设计 |
 
 **集成与扩展**
@@ -121,7 +121,7 @@ Artoo 以 ReAct Agent 为核心，让大模型自主编排关键词检索、语�
 | Embedding / Rerank | 任意 OpenAI 兼容远程服务（TEI / Infinity / vLLM），前端可视化热切换 |
 | OCR 服务 | TextIn / 通用外部 API（远程），多 Provider + 默认 + Fallback 自动切换 |
 | ASR 服务 | OpenAI 兼容语音识别（/v1/audio/transcriptions），音频文件自动转写入库，多 Provider + 默认 + Fallback 自动切换 |
-| 向量数据库 | Milvus 2.4+（稠密 + 稀疏向量） |
+| 向量数据库 | Milvus 2.5+（稠密 + 稀疏 + BM25 向量） |
 | MCP | 对外暴露知识库能力（MCP Server），对内接入远程 MCP 工具（服务发现 + 自动注册） |
 | 技能 Skills | Progressive Disclosure 渐进式加载，按需读取 SKILL.md 完整指令 |
 
@@ -187,7 +187,7 @@ make infra
 # 2. 安装依赖（自动创建 .venv）
 make install
 
-# 3. 启动服务（API + Worker + 前端，一条命令并行拉起）
+# 3. 启动服务（API + 文档 Worker + 会话附件 Worker + 前端）
 make dev
 ```
 
@@ -218,14 +218,17 @@ pip install --upgrade pip
 pip install -r backend/requirements.txt
 cd frontend; npm install; cd ..
 
-# 3. 开三个终端分别启动
+# 3. 开四个终端分别启动
 # 终端 1：API（端口必须 8000，前端代理写死了它）
 cd backend; python -m uvicorn app.main:app --reload --port 8000
 
-# 终端 2：Worker
+# 终端 2：文档 Worker
 cd backend; python -m app.worker_main
 
-# 终端 3：前端
+# 终端 3：会话附件 Worker
+cd backend; python -m app.session_upload.worker_main
+
+# 终端 4：前端
 cd frontend; npm run dev
 ```
 
@@ -344,14 +347,14 @@ query
   └─ 异常 → 降级到 hybrid 快路径
 ```
 
-更多关于工具、提示词、上下文管理与切片策略的细节，见 [技术架构详解](./ARCHITECTURE.md)。
+更多关于系统分层、工具、检索、上下文管理与运行边界的细节，见 [技术架构](./ARCHITECTURE.md)；文件接入、队列、Worker、状态机、重试和删除的完整设计见 [文件处理生命周期](./docs/architecture/file-processing-lifecycle.zh.md)。
 
 ## 🔧 技术栈
 
 | 组件 | 选型 |
 |------|------|
 | 后端框架 | FastAPI + Uvicorn |
-| 向量数据库 | Milvus 2.4+ |
+| 向量数据库 | Milvus 2.5+ |
 | 关系数据库 | PostgreSQL 16 |
 | 任务队列 | Redis Stream |
 | 前端 | React 18 + TypeScript + Tailwind CSS v4 |
@@ -396,9 +399,10 @@ artoo/
 
 ```bash
 make install            # 安装所有依赖（自动创建 .venv）
-make dev                # 启动前后端 + Worker
+make dev                # 启动前后端 + 文档 Worker + 会话附件 Worker
 make dev-backend        # 仅后端 API
-make dev-worker         # 仅 Worker
+make dev-worker         # 仅文档 Worker
+make dev-session-worker # 仅会话附件 Worker
 make dev-frontend       # 仅前端
 make infra              # 启动基础设施（Milvus + Redis + PostgreSQL）
 make infra-graph        # 启动基础设施 + Neo4j（启用知识图谱时用）
@@ -418,7 +422,11 @@ make build-app          # 仅应用镜像的更新包（不含中间件）
 
 | 文档 | 说明 |
 |------|------|
-| [技术架构详解](./ARCHITECTURE.md) | ReAct 引擎、工具层、上下文管理、切片策略、OCR 扩展 |
+| [技术架构](./ARCHITECTURE.md) | 当前系统总览、模块边界、数据归属、Agent 与检索链路 |
+| [文件处理生命周期](./docs/architecture/file-processing-lifecycle.zh.md) | 文件准入、快慢道公平队列、Worker、处理阶段、状态、重试与删除 |
+| [会话附件公平队列](./docs/session-upload-fair-queue.md) | 独立 Session Worker、部署、观测、迁移与回滚 |
+| [Open API](./artoo-open-api.md) | 对外 REST、SSE、WebSocket 与 MCP 契约 |
+| [部署运维](./deploy/DEPLOY.md) | 生产部署、升级、备份与故障排查 |
 
 ## 🗺️ Roadmap
 
@@ -430,11 +438,11 @@ make build-app          # 仅应用镜像的更新包（不含中间件）
 
 ## 🧭 开发指南
 
-快速开发模式无需每次重建 Docker 镜像：`make infra` 启动基础设施后，分别运行 `make dev-backend`、`make dev-worker`、`make dev-frontend`，后端支持 `--reload` 热重载，前端 Vite 自动热更新。Windows 下无 make，按上文「快速开始 → Windows」分三个终端手动启动。
+快速开发模式无需每次重建 Docker 镜像：`make infra` 启动基础设施后，分别运行 `make dev-backend`、`make dev-worker`、`make dev-session-worker`、`make dev-frontend`，后端支持 `--reload` 热重载，前端 Vite 自动热更新。Windows 下无 make，按上文「快速开始 → Windows」分四个终端手动启动。
 
 ## 🤝 贡献
 
-欢迎提交 [Issue](../../issues) 和 Pull Request。
+欢迎提交 [Issue](https://github.com/9ilfoyl3/artoo/issues) 和 Pull Request。
 
 **流程：** Fork → 创建分支 → 提交变更 → 发起 PR
 
