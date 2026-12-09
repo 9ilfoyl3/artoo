@@ -154,6 +154,15 @@ class Settings(BaseSettings):
     # 大文件走慢道并受 slow_max_concurrent 限流，快道始终保留
     # (max_concurrent - slow_max_concurrent) 个名额给小文件。
     pipeline_max_concurrent: int = 4
+    # KB 公平调度的目标总并发。多 Worker 副本部署时应配置为集群总并发，
+    # 而不是单进程并发；调度器据此动态降低单 KB 的在途上限。
+    pipeline_fair_target_parallelism: int = 4
+    # 单 KB 在途文档上限。ready KB 很多时，调度器会进一步降低实际 cap，
+    # 保证至少把一个处理槽留给其他案件。
+    pipeline_kb_max_inflight: int = 4
+    pipeline_fair_lease_ttl_seconds: float = 90.0
+    pipeline_fair_lease_renew_seconds: float = 30.0
+    pipeline_fair_poll_ms: int = 100
     pipeline_max_retries: int = 3
     pipeline_slow_threshold_ms: int = 30000
     pipeline_task_timeout_minutes: int = 60  # 单个文档处理总超时（分钟）

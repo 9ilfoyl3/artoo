@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from app.pipeline.ocr.manager import OCRManager
     from app.pipeline.ocr.provider import OCRResult
     from app.pipeline.asr.manager import ASRManager
-    from app.pipeline.queue import TaskQueue
+    from app.pipeline.graph.trigger import GraphTaskQueue
     from app.session_upload.limits import UploadLimits
 
 logger = logging.getLogger(__name__)
@@ -192,7 +192,7 @@ class DocumentPipeline:
         db_session_factory: async_sessionmaker[AsyncSession],
         ocr_manager: OCRManager | None = None,
         asr_manager: "ASRManager | None" = None,
-        graph_queue: "TaskQueue | None" = None,
+        graph_queue: "GraphTaskQueue | None" = None,
         summary_queue: object | None = None,
     ):
         self.milvus = milvus_client

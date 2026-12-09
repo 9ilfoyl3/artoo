@@ -617,6 +617,7 @@ async def update_knowledge_base(
 @router.delete("/{kb_id}", status_code=204)
 async def delete_knowledge_base(
     kb_id: str,
+    request: Request,
     identity: IdentityContext = Depends(require_authenticated()),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -644,6 +645,15 @@ async def delete_knowledge_base(
     await db.execute(sql_delete(Folder).where(Folder.kb_id == kb_id))
     await db.execute(sql_delete(KnowledgeBase).where(KnowledgeBase.id == kb_id))
     await db.commit()
+
+    for queue_name in ("task_queue", "slow_task_queue"):
+        queue = getattr(request.app.state, queue_name, None)
+        if queue is None:
+            continue
+        try:
+            await queue.remove_kb(kb_id)
+        except Exception as exc:  # noqa: BLE001 - DB deletion already committed
+            logger.warning("Failed to clean %s for KB %s: %s", queue_name, kb_id, exc)
 
     import asyncio
     asyncio.create_task(_kb_cleanup_background(kb_id, doc_info_list))

@@ -15,14 +15,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
-import time
 from typing import TYPE_CHECKING
 
-import httpx
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.pipeline.queue import TaskMessage, TaskQueue
+from app.pipeline.queue import FairLease, TaskMessage, TaskQueue
 from app.pipeline.pipeline import CancelledError
 from app.schema.db import Document
 
@@ -79,17 +77,14 @@ class PipelineWorker:
         self._consecutive_failures = 0
         self._circuit_open = False
 
-        # PEL 孤儿任务周期性回收（崩溃恢复）
-        self._claim_interval = settings.pipeline_claim_interval_seconds
-        # idle 阈值必须大于单文档最大处理时长，否则会抢走正在被合法处理的消息。
-        # 强制下限：task_timeout + 5 分钟，防止配置写小导致重复处理。
+        # PEL 恢复阈值。启动时会把已有 PEL 的 KB 重新加入 ready；每轮调度
+        # 只认领 idle 超过该阈值的孤儿消息。
         configured_idle_ms = settings.pipeline_claim_min_idle_minutes * 60 * 1000
         safe_floor_ms = (settings.pipeline_task_timeout_minutes + 5) * 60 * 1000
         self._claim_min_idle_ms = max(configured_idle_ms, safe_floor_ms)
         # 毒消息投递次数上限，复用 max_retries
         self._claim_max_delivery = self._max_retries
-        # 上次执行周期性 claim 的时间戳（monotonic）
-        self._last_claim_at = 0.0
+        self._fair_poll_ms = max(10, int(settings.pipeline_fair_poll_ms))
 
     async def start(self) -> None:
         """启动 Worker 循环：健康检查 → claim pending → consume new"""
@@ -121,12 +116,6 @@ class PipelineWorker:
                 print("[Worker] ✅ Embedding 服务恢复，继续消费")
                 logger.info("Circuit breaker CLOSED, resuming consumption")
 
-            # 周期性回收 PEL 孤儿任务（崩溃恢复）。放在 consume 之前，
-            # 确保即使本进程一直存活，也能接管其他已死 Worker 的遗留任务，
-            # 以及本进程上次崩溃后重启过快（idle 未达阈值）漏掉的任务。
-            if time.monotonic() - self._last_claim_at >= self._claim_interval:
-                await self._reclaim_orphan_tasks()
-
             try:
                 # Never accumulate an unbounded number of tasks that would each
                 # perform a DB status lookup before reaching the processing
@@ -134,16 +123,52 @@ class PipelineWorker:
                 await self._wait_for_task_capacity()
                 if not self._running:
                     break
-                # 快道：常规/小文件，吃满 max_concurrent
-                messages = await self._queue.consume(
-                    self._consumer_name, count=1, block_ms=5000
-                )
-                for message_id, msg in messages:
-                    task = asyncio.create_task(
-                        self._process_task(message_id, msg, queue=self._queue)
-                    )
-                    self._tasks.add(task)
-                    task.add_done_callback(self._tasks.discard)
+                # 快道：从公平调度器选一个 KB，再读取该 KB 的一条任务。
+                lease = await self._queue.acquire()
+                dispatched = False
+                if lease is not None:
+                    # Prefer a due PEL entry for this KB; otherwise consume a new
+                    # entry. This keeps recovery on the same fair scheduler path.
+                    if await self._queue.has_pending(lease.kb_id):
+                        messages = await self._queue.claim_one(
+                            self._consumer_name,
+                            lease=lease,
+                            min_idle_ms=self._claim_min_idle_ms,
+                            max_delivery_count=self._claim_max_delivery,
+                            on_poison_pill=self._on_poison_pill,
+                        )
+                    else:
+                        messages = []
+                    if not messages:
+                        messages = await self._queue.consume(
+                            self._consumer_name,
+                            count=1,
+                            block_ms=self._fair_poll_ms,
+                            lease=lease,
+                        )
+                    if not messages:
+                        if await self._queue.has_pending(lease.kb_id):
+                            await self._queue.mark_pending(lease.kb_id)
+                            await self._queue.discard_release(lease)
+                        else:
+                            observed = await self._queue.generation(lease.kb_id)
+                            await self._queue.mark_empty_if_unchanged(
+                                lease.kb_id, observed
+                            )
+                            await self._queue.discard_release(lease)
+                    else:
+                        message_id, msg = messages[0]
+                        task = asyncio.create_task(
+                            self._process_task(
+                                message_id,
+                                msg,
+                                queue=self._queue,
+                                lease=lease,
+                            )
+                        )
+                        self._tasks.add(task)
+                        task.add_done_callback(self._tasks.discard)
+                        dispatched = True
 
                 # 慢道：大文件，受 _slow_semaphore 限制在途数。短轮询拉取
                 # （block_ms=100）——注意 XREADGROUP 中 block=0 是“无限阻塞直到有消息”，
@@ -155,15 +180,53 @@ class PipelineWorker:
                     and not self._slow_semaphore.locked()
                     and len(self._tasks) < self._max_concurrent
                 ):
-                    slow_messages = await self._slow_queue.consume(
-                        self._consumer_name, count=1, block_ms=100
-                    )
-                    for message_id, msg in slow_messages:
-                        task = asyncio.create_task(
-                            self._process_task(message_id, msg, queue=self._slow_queue)
-                        )
-                        self._tasks.add(task)
-                        task.add_done_callback(self._tasks.discard)
+                    slow_lease = await self._slow_queue.acquire()
+                    if slow_lease is not None:
+                        if await self._slow_queue.has_pending(slow_lease.kb_id):
+                            slow_messages = await self._slow_queue.claim_one(
+                                self._consumer_name,
+                                lease=slow_lease,
+                                min_idle_ms=self._claim_min_idle_ms,
+                                max_delivery_count=self._claim_max_delivery,
+                                on_poison_pill=self._on_poison_pill,
+                            )
+                        else:
+                            slow_messages = []
+                        if not slow_messages:
+                            slow_messages = await self._slow_queue.consume(
+                                self._consumer_name,
+                                count=1,
+                                block_ms=self._fair_poll_ms,
+                                lease=slow_lease,
+                            )
+                        if not slow_messages:
+                            if await self._slow_queue.has_pending(slow_lease.kb_id):
+                                await self._slow_queue.mark_pending(slow_lease.kb_id)
+                                await self._slow_queue.discard_release(slow_lease)
+                            else:
+                                observed = await self._slow_queue.generation(
+                                    slow_lease.kb_id
+                                )
+                                await self._slow_queue.mark_empty_if_unchanged(
+                                    slow_lease.kb_id, observed
+                                )
+                                await self._slow_queue.discard_release(slow_lease)
+                        else:
+                            message_id, msg = slow_messages[0]
+                            task = asyncio.create_task(
+                                self._process_task(
+                                    message_id,
+                                    msg,
+                                    queue=self._slow_queue,
+                                    lease=slow_lease,
+                                )
+                            )
+                            self._tasks.add(task)
+                            task.add_done_callback(self._tasks.discard)
+                            dispatched = True
+
+                if not dispatched:
+                    await asyncio.sleep(self._fair_poll_ms / 1000)
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -171,40 +234,21 @@ class PipelineWorker:
                 await asyncio.sleep(5)
 
     async def _reclaim_orphan_tasks(self) -> None:
-        """认领 PEL 中 idle 超时的孤儿消息并重新处理（快道 + 慢道）
-
-        使用 self._claim_min_idle_ms 作为阈值（已强制 > task_timeout），
-        确保不会抢走正在被合法处理的消息。毒消息（投递次数超 max_retries）
-        由 claim_pending 内部直接移入 DLQ，不会返回到这里。
-        """
-        self._last_claim_at = time.monotonic()
-        await self._reclaim_from_queue(self._queue)
+        """Mark KBs with recoverable PEL work ready for normal fair dispatch."""
+        await self._recover_ready_from_pending(self._queue)
         if self._slow_queue is not None:
-            await self._reclaim_from_queue(self._slow_queue)
+            await self._recover_ready_from_pending(self._slow_queue)
 
-    async def _reclaim_from_queue(self, queue: TaskQueue) -> None:
-        """从指定队列认领孤儿消息并按所属队列重新派发处理。"""
-        try:
-            pending = await queue.claim_pending(
-                self._consumer_name,
-                min_idle_ms=self._claim_min_idle_ms,
-                max_delivery_count=self._claim_max_delivery,
-                on_poison_pill=self._on_poison_pill,
-            )
-        except Exception as e:
-            logger.warning("Failed to claim pending tasks: %s", e)
-            return
-
-        if not pending:
-            return
-
-        print(f"[Worker] ♻️ 回收 {len(pending)} 个 PEL 孤儿任务重新处理")
-        logger.info("Reclaimed %d orphan task(s) from PEL", len(pending))
-        for message_id, msg in pending:
-            await self._wait_for_task_capacity()
-            task = asyncio.create_task(self._process_task(message_id, msg, queue=queue))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+    async def _recover_ready_from_pending(self, queue: TaskQueue) -> None:
+        """Re-add KBs with PEL work before startup recovery claims messages."""
+        for kb_id in await queue.registry_snapshot():
+            try:
+                if await queue.has_pending(kb_id):
+                    await queue.mark_pending(kb_id)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to restore ready state for pending KB %s: %s", kb_id, exc
+                )
 
     async def _wait_for_task_capacity(self) -> None:
         """Backpressure the queue consumer before creating another DB-touching task."""
@@ -276,7 +320,11 @@ class PipelineWorker:
             return False
 
     async def _process_task(
-        self, message_id: str, msg: TaskMessage, queue: "TaskQueue | None" = None
+        self,
+        message_id: str,
+        msg: TaskMessage,
+        queue: "TaskQueue | None" = None,
+        lease: FairLease | None = None,
     ) -> None:
         """处理单个任务（带总超时）
 
@@ -288,14 +336,18 @@ class PipelineWorker:
         """
         queue = queue or self._queue
         is_slow = self._slow_queue is not None and queue is self._slow_queue
+        if lease is None:
+            raise RuntimeError("fair ingestion task requires an acquired lease")
 
         # Slow tasks take their dedicated lane slot first, then both lanes compete
         # for the global processing semaphore. All DB work stays inside the slot.
         if is_slow:
             async with self._slow_semaphore:
-                await self._process_task_admitted(message_id, msg, queue, is_slow)
+                await self._process_task_admitted(
+                    message_id, msg, queue, is_slow, lease
+                )
         else:
-            await self._process_task_admitted(message_id, msg, queue, is_slow)
+            await self._process_task_admitted(message_id, msg, queue, is_slow, lease)
 
     async def _process_task_admitted(
         self,
@@ -303,10 +355,13 @@ class PipelineWorker:
         msg: TaskMessage,
         queue: TaskQueue,
         is_slow: bool,
+        lease: FairLease,
     ) -> None:
         """Run one task only after acquiring a processing slot."""
         async with self.semaphore:
-            await self._process_task_in_slot(message_id, msg, queue, is_slow)
+            await self._process_task_in_slot(
+                message_id, msg, queue, is_slow, lease
+            )
 
     async def _process_task_in_slot(
         self,
@@ -314,6 +369,7 @@ class PipelineWorker:
         msg: TaskMessage,
         queue: TaskQueue,
         is_slow: bool,
+        lease: FairLease,
     ) -> None:
         """Perform the idempotency lookup and pipeline execution in a bounded slot."""
         # 幂等检查：文档已完成则跳过
@@ -323,7 +379,12 @@ class PipelineWorker:
                 "Document %s already completed, skipping (trace_id=%s)",
                 msg.doc_id, msg.trace_id,
             )
-            await queue.ack(message_id)
+            await queue.ack(message_id, lease=lease)
+            await queue.release(lease)
+            if await queue.has_work(lease.kb_id):
+                await queue.mark_pending(lease.kb_id)
+            else:
+                await queue.remove_ready_if_drained(lease.kb_id)
             return
 
         print(f"[Worker] 📄 开始处理文档 {msg.doc_id} (lane={'slow' if is_slow else 'fast'}, retry={msg.retry_count}, trace_id={msg.trace_id})")
@@ -332,10 +393,48 @@ class PipelineWorker:
             msg.doc_id, "slow" if is_slow else "fast", msg.retry_count, msg.trace_id,
         )
 
-        await self._run_pipeline_guarded(message_id, msg, queue)
+        try:
+            renewal = asyncio.create_task(self._renew_lease_loop(queue, lease))
+            try:
+                await self._run_pipeline_guarded(message_id, msg, queue, lease)
+            finally:
+                renewal.cancel()
+                await asyncio.gather(renewal, return_exceptions=True)
+        finally:
+            await queue.release(lease)
+            if await queue.has_work(lease.kb_id):
+                await queue.mark_pending(lease.kb_id)
+            else:
+                await queue.remove_ready_if_drained(lease.kb_id)
+
+    async def _renew_lease_loop(self, queue: TaskQueue, lease: FairLease) -> None:
+        """Keep a long-running document's KB slot alive for the full pipeline."""
+        scheduler = queue.scheduler
+        while True:
+            await asyncio.sleep(scheduler.lease_renew_seconds)
+            refreshed_task = asyncio.create_task(self._refresh_fair_slot(lease))
+            try:
+                refreshed = await asyncio.shield(refreshed_task)
+            except asyncio.CancelledError:
+                await refreshed_task
+                raise
+            if not refreshed:
+                logger.error(
+                    "Fair lease expired during processing lane=%s kb_id=%s",
+                    lease.lane,
+                    lease.kb_id,
+                )
+                return
+
+    async def _refresh_fair_slot(self, lease: FairLease) -> bool:
+        return await lease.scheduler.renew(lease)
 
     async def _run_pipeline_guarded(
-        self, message_id: str, msg: TaskMessage, queue: "TaskQueue"
+        self,
+        message_id: str,
+        msg: TaskMessage,
+        queue: "TaskQueue",
+        lease: FairLease,
     ) -> None:
         """在文档准入信号量内执行 pipeline，处理成功/超时/失败。
 
@@ -355,7 +454,7 @@ class PipelineWorker:
                     timeout=self._task_timeout,
                 )
             # 处理成功，ACK 消息，重置熔断计数
-            await queue.ack(message_id)
+            await queue.ack(message_id, lease=lease)
             self._consecutive_failures = 0
             print(f"[Worker] ✅ 文档 {msg.doc_id} 处理完成")
             logger.info(
@@ -371,7 +470,7 @@ class PipelineWorker:
             )
             # 超时直接标记失败，不重试
             await self._mark_failed(msg.doc_id, error_msg)
-            await queue.ack(message_id)
+            await queue.ack(message_id, lease=lease)
             self._record_failure()
         except Exception as e:
             print(f"[Worker] ❌ 文档 {msg.doc_id} 处理失败: {type(e).__name__}: {e}")
@@ -380,7 +479,9 @@ class PipelineWorker:
                 msg.doc_id, e, msg.trace_id,
             )
             self._record_failure()
-            await self._handle_failure(message_id, msg, e, queue=queue)
+            await self._handle_failure(
+                message_id, msg, e, queue=queue, lease=lease
+            )
 
     def _resolve_file(self, msg: TaskMessage):
         """返回一个 async context manager，产出可供 pipeline 处理的本地文件路径。
@@ -435,6 +536,7 @@ class PipelineWorker:
     async def _handle_failure(
         self, message_id: str, msg: TaskMessage, error: Exception,
         queue: "TaskQueue | None" = None,
+        lease: FairLease | None = None,
     ) -> None:
         """失败处理
 
@@ -455,7 +557,7 @@ class PipelineWorker:
                 msg.doc_id, error_str, msg.trace_id,
             )
             await self._mark_failed(msg.doc_id, error_str)
-            await queue.move_to_dlq(message_id, msg, error_str)
+            await queue.move_to_dlq(message_id, msg, error_str, lease=lease)
             return
 
         # 检查重试次数
@@ -472,7 +574,7 @@ class PipelineWorker:
                 msg.doc_id, next_retry, self._max_retries,
                 delay, error_str, msg.trace_id,
             )
-            await queue.ack(message_id)
+            await queue.ack(message_id, lease=lease)
             await asyncio.sleep(delay)
             retry_msg = TaskMessage(
                 doc_id=msg.doc_id,
@@ -492,7 +594,7 @@ class PipelineWorker:
                 msg.doc_id, error_str, msg.trace_id,
             )
             await self._mark_failed(msg.doc_id, f"重试 {self._max_retries} 次后失败: {error_str}")
-            await queue.move_to_dlq(message_id, msg, error_str)
+            await queue.move_to_dlq(message_id, msg, error_str, lease=lease)
 
     async def _is_document_completed(self, doc_id: str) -> bool:
         """检查文档是否应跳过处理"""

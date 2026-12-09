@@ -63,6 +63,9 @@ class QueueStats(BaseModel):
     pending_count: int = 0       # 未 ACK 的消息数
     active_workers: int = 0      # 活跃 consumer 数
     dlq_length: int = 0          # 死信队列长度
+    ready_kbs: int = 0           # 公平调度 ready KB 数
+    active_leases: int = 0       # 当前 KB 在途租约数
+    oldest_wait_ms: int = 0      # 兼容字段；公平调度当前用序号排序，恒为 0
 
 
 class RedisStreamQueue(Generic[T]):
@@ -181,6 +184,7 @@ class RedisStreamQueue(Generic[T]):
         min_idle_ms: int = 60000,
         max_delivery_count: int | None = None,
         on_poison_pill: "Callable[[T, str], Awaitable[None]] | None" = None,
+        count: int | None = None,
     ) -> list[tuple[str, T]]:
         """认领超时的 pending 消息（用于崩溃恢复）
 
@@ -203,6 +207,7 @@ class RedisStreamQueue(Generic[T]):
             on_poison_pill: 毒消息移入 DLQ 后的回调（async），接收 (task, 原因)。
                             队列层不依赖 DB，由调用方传入以将任务标记为 failed，
                             避免毒任务状态停留在 processing。回调异常不影响主流程。
+            count: 可选分页批量上限。None 保持历史行为，遍历整个 PEL。
 
         Returns:
             可处理的 [(message_id, task), ...]（已剔除毒消息）
@@ -212,7 +217,7 @@ class RedisStreamQueue(Generic[T]):
         seen_cursors: set[str] = set()
         claimed_ids: set[str] = set()
 
-        while True:
+        while count is None or len(results) < count:
             try:
                 # XAUTOCLAIM 返回 (next_start_id, [(msg_id, fields), ...], deleted_ids)
                 response = await self._redis.xautoclaim(
@@ -221,7 +226,7 @@ class RedisStreamQueue(Generic[T]):
                     consumername=consumer_name,
                     min_idle_time=min_idle_ms,
                     start_id=start_id,
-                    count=100,
+                    count=min(100, count - len(results)) if count is not None else 100,
                 )
             except (aioredis.ResponseError, aioredis.ConnectionError):
                 break
@@ -272,6 +277,8 @@ class RedisStreamQueue(Generic[T]):
                         continue
 
                 results.append((mid, task))
+                if count is not None and len(results) >= count:
+                    break
 
             # 终止判定（兼容真实 Redis 与 fakeredis 两种 cursor 语义）：
             # ① 本页无消息 → PEL 已遍历完

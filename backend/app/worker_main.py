@@ -63,19 +63,30 @@ async def main():
     # 加载 Embedding/Rerank 配置（与 API 共用逻辑）
     await load_embed_configs()
 
-    # 连接 Redis（快道）
-    task_queue = await TaskQueue.create(settings.redis_url)
+    # 连接 Redis（公平快道）
+    task_queue = await TaskQueue.create(
+        settings.redis_url,
+        lane="fast",
+        target_parallelism=settings.pipeline_fair_target_parallelism,
+        max_kb_inflight=settings.pipeline_kb_max_inflight,
+        lease_ttl_seconds=settings.pipeline_fair_lease_ttl_seconds,
+        lease_renew_seconds=settings.pipeline_fair_lease_renew_seconds,
+    )
     if task_queue is None:
         print("[Worker] ❌ Redis 不可用，Worker 无法启动")
         sys.exit(1)
 
-    # 慢道队列（大文件）：独立 stream + consumer group，与快道物理隔离，
-    # 由同一个 Worker 进程消费，但受 slow_max_concurrent 限制在途数。
+    # 慢道公平队列（大文件）：独立 lane，仍按 KB 轮转。
     slow_queue = await TaskQueue.create(
         settings.redis_url,
-        stream_key="pipeline:tasks:slow",
+        stream_key="pipeline:fair",
         dlq_key="pipeline:dlq",
         group_name="pipeline-workers",
+        lane="slow",
+        target_parallelism=settings.pipeline_slow_max_concurrent,
+        max_kb_inflight=settings.pipeline_slow_max_concurrent,
+        lease_ttl_seconds=settings.pipeline_fair_lease_ttl_seconds,
+        lease_renew_seconds=settings.pipeline_fair_lease_renew_seconds,
     )
 
     # Durable document-summary lane: independent stream/group/worker so model
