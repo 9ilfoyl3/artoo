@@ -219,7 +219,11 @@ class FairStreamQueue(Generic[T]):
         max_delivery_count: int | None = None,
         on_poison_pill=None,
     ) -> list[tuple[str, T]]:
-        return await self.claim_pending(
+        # Call the generic implementation directly. TaskQueue and
+        # SessionUploadQueue override claim_pending with entity-specific
+        # keyword names, so dynamic dispatch here would raise TypeError.
+        return await FairStreamQueue.claim_pending(
+            self,
             consumer_name,
             entity_id=lease.entity_id,
             min_idle_ms=min_idle_ms,

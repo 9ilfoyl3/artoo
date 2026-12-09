@@ -121,6 +121,23 @@ async def test_large_session_does_not_block_later_session():
     await queue.release(lease_b)
 
 
+async def test_claim_one_uses_generic_claim_pending_contract():
+    """claim_one must bypass SessionUploadQueue's session_id-specific wrapper."""
+    queue = _queue(target=2, max_session=1)
+    await queue.enqueue(_task("file-claim", session_id="sess-claim"))
+
+    lease, (mid, _task_msg) = await _consume_one(queue)
+    claimed = await queue.claim_one(
+        "worker-recover",
+        lease=lease,
+        min_idle_ms=0,
+    )
+
+    assert len(claimed) == 1
+    assert claimed[0][0] == mid
+    assert claimed[0][1].file_id == "file-claim"
+
+
 async def test_single_session_cap_is_one_by_default():
     queue = _queue(target=4, max_session=1)
     await queue.enqueue(_task("a-0", session_id="sess-a"))
