@@ -109,6 +109,25 @@ async def test_consume_only_delivers_new_messages_once():
     assert second == []
 
 
+async def test_claim_one_uses_generic_claim_pending_contract():
+    """claim_one must not dispatch to TaskQueue's kb_id-specific wrapper."""
+    q = await _make_queue()
+    await q.enqueue(_msg("doc-claim"))
+    lease = await q.acquire()
+    assert lease is not None
+    first = await q.consume("worker-1", count=1, block_ms=100, lease=lease)
+    assert len(first) == 1
+
+    claimed = await q.claim_one(
+        "worker-2",
+        lease=lease,
+        min_idle_ms=0,
+    )
+
+    assert len(claimed) == 1
+    assert claimed[0][1].doc_id == "doc-claim"
+
+
 async def test_consume_malformed_message_is_acked_and_skipped():
     """反序列化失败的消息被自动 ACK 跳过，不阻塞队列且不出现在结果中。"""
     q = await _make_queue()
