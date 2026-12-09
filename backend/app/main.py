@@ -260,7 +260,14 @@ async def _init_session_upload_infra(app: FastAPI) -> None:
     app.state.session_upload_sub_task = asyncio.create_task(bus.subscribe_loop(hub))
 
     # 会话上传入队队列（enqueue 用，Worker 在独立进程消费）
-    queue = await SessionUploadQueue.create(settings.redis_url)
+    queue = await SessionUploadQueue.create(
+        settings.redis_url,
+        target_parallelism=settings.session_upload_target_parallelism,
+        max_session_inflight=settings.session_upload_session_max_inflight,
+        max_tenant_inflight=settings.session_upload_tenant_max_inflight,
+        lease_ttl_seconds=settings.session_upload_lease_ttl_seconds,
+        lease_renew_seconds=settings.session_upload_lease_renew_seconds,
+    )
     set_session_upload_queue(queue)
     app.state.session_upload_queue = queue
 

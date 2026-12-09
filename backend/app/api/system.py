@@ -24,6 +24,7 @@ from app.retrieval.config import (
     validate_platform_patch,
 )
 from app.session_upload.memory import recommend_kb_chunk_cap
+from app.session_upload.queue import SessionUploadQueueStats
 from app.storage.graph_store import get_graph_store
 from app.storage.invalidation import get_invalidation_bus
 from app.storage.milvus import get_milvus_client
@@ -608,6 +609,30 @@ async def get_queue_stats(
             oldest_wait_ms=max(stats.oldest_wait_ms, slow.oldest_wait_ms),
         )
     return stats
+
+
+@router.get(
+    "/session-upload-stats",
+    response_model=SessionUploadQueueStats,
+)
+async def get_session_upload_stats(
+    request: Request,
+    _identity: IdentityContext = Depends(require_tenant_admin()),
+):
+    """Return fair session-upload queue depth, leases, and DLQ state."""
+    queue = getattr(request.app.state, "session_upload_queue", None)
+    if queue is None:
+        return SessionUploadQueueStats()
+    try:
+        stats = await queue.get_stats()
+        return SessionUploadQueueStats(
+            **stats.model_dump(),
+            ready_sessions=stats.ready_kbs,
+            active_session_leases=stats.active_leases,
+        )
+    except Exception as exc:  # noqa: BLE001 - status endpoint is read-only
+        logger.warning("Session upload queue stats unavailable: %s", exc)
+        return SessionUploadQueueStats()
 
 
 class FrontendConfigResponse(BaseModel):

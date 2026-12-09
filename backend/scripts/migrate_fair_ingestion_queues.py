@@ -1,9 +1,9 @@
 """Migrate legacy ingestion Streams into per-KB fair scheduling queues.
 
-This is a one-shot deployment helper for the KB fair scheduler cutover. It
-assumes the old worker has been stopped and the new worker has not started.
-New application code only reads the fair-queue layout; this script is the
-compatibility boundary for tasks that already exist in Redis.
+This is a one-shot deployment helper for fair-queue cutovers. It supports the
+document KB lanes (``--target document``, default) and the interactive session
+attachment lane (``--target session``). It assumes the old worker has been
+stopped and the corresponding new worker has not started.
 
 The migration is deliberately copy-then-switch:
 
@@ -14,7 +14,7 @@ The migration is deliberately copy-then-switch:
 4. Rebuild entries into ``pipeline:fair:{lane}:kb:{kb_id}:tasks`` using a
    deterministic target ID derived from the legacy message ID.
 5. Register KBs and rebuild the ready ZSET.
-6. Verify per-KB counts, then optionally delete legacy Streams/groups.
+6. Verify per-entity counts, then optionally delete legacy Streams/groups.
 
 Recreating messages is intentional: legacy delivery counts and PEL ownership
 must not leak into the new scheduler, otherwise an old retried message can be
@@ -27,8 +27,13 @@ Usage::
     python -m scripts.migrate_fair_ingestion_queues --dry-run
     python -m scripts.migrate_fair_ingestion_queues --yes
 
+    # Session attachments use the same script with an explicit target.
+    python -m scripts.migrate_fair_ingestion_queues --target session --dry-run
+    python -m scripts.migrate_fair_ingestion_queues --target session --yes
+
     # After the new worker starts and the new queues pass acceptance checks:
     python -m scripts.migrate_fair_ingestion_queues --cleanup --yes
+    python -m scripts.migrate_fair_ingestion_queues --target session --cleanup --yes
 
 Use ``--redis-url`` or ``REDIS_URL`` to override the configured Redis.
 """
@@ -56,6 +61,7 @@ if str(_backend_dir) not in sys.path:
 from app.config import get_settings  # noqa: E402
 from app.pipeline.fair_scheduler import (  # noqa: E402
     dispatch_sequence_key,
+    entity_tenant_key,
     generation_key,
     inflight_key,
     ready_key,
@@ -63,6 +69,13 @@ from app.pipeline.fair_scheduler import (  # noqa: E402
     task_stream_key,
 )
 from app.pipeline.queue import TaskMessage, TaskMessageCodec  # noqa: E402
+from app.session_upload.queue import (  # noqa: E402
+    SESSION_UPLOAD_ENTITY_KIND,
+    SESSION_UPLOAD_GROUP_NAME,
+    SESSION_UPLOAD_LANE,
+    SESSION_UPLOAD_ROOT_KEY,
+    SessionUploadTaskCodec,
+)
 
 logger = logging.getLogger("migrate_fair_ingestion_queues")
 
@@ -77,8 +90,19 @@ _LEGACY_SPECS = (
     _LegacySpec("fast", "pipeline:tasks", "pipeline-workers"),
     _LegacySpec("slow", "pipeline:tasks:slow", "pipeline-workers"),
 )
+_SESSION_LEGACY_SPEC = _LegacySpec(
+    SESSION_UPLOAD_LANE,
+    "session_upload:tasks",
+    SESSION_UPLOAD_GROUP_NAME,
+)
 MIGRATION_MARKER_KEY = "pipeline:fair:migration:legacy-v1"
 MIGRATION_JOURNAL_KEY = "pipeline:fair:migration:legacy-v1:journal"
+SESSION_MIGRATION_MARKER_KEY = (
+    "session_upload:fair:migration:legacy-v1"
+)
+SESSION_MIGRATION_JOURNAL_KEY = (
+    "session_upload:fair:migration:legacy-v1:journal"
+)
 
 
 def _fair_keys(lane: str, kb_id: str) -> tuple[str, str, str]:
@@ -108,16 +132,24 @@ def _decode_fields(raw_fields: dict[Any, Any]) -> dict[str, str]:
     return out
 
 
-def _payload_doc_id(raw_fields: dict[str, str]) -> str:
-    """Return the document id contained in a legacy payload."""
+def _payload_identity(raw_fields: dict[str, str], field: str) -> str:
+    """Return a stable identity field from a legacy JSON payload."""
     raw = raw_fields.get("data")
     if raw is None:
         raise ValueError("legacy entry has no data field")
     obj = json.loads(raw)
-    doc_id = obj.get("doc_id")
-    if not doc_id:
-        raise ValueError("legacy payload has no doc_id")
-    return str(doc_id)
+    identity = obj.get(field)
+    if not identity:
+        raise ValueError(f"legacy payload has no {field}")
+    return str(identity)
+
+
+def _payload_doc_id(raw_fields: dict[str, str]) -> str:
+    return _payload_identity(raw_fields, "doc_id")
+
+
+def _payload_file_id(raw_fields: dict[str, str]) -> str:
+    return _payload_identity(raw_fields, "file_id")
 
 
 def _entry_stream_id(raw_id: Any) -> str:
@@ -236,7 +268,10 @@ async def _read_entries_by_id(
 
 
 async def _read_legacy_entries(
-    redis: aioredis.Redis, spec: _LegacySpec
+    redis: aioredis.Redis,
+    spec: _LegacySpec,
+    *,
+    identity_field: str = "doc_id",
 ) -> tuple[list[tuple[str, str, dict[str, str], str]], Counter[str]]:
     """Read pending and never-delivered entries for one legacy lane.
 
@@ -258,8 +293,8 @@ async def _read_legacy_entries(
     for msg_id, raw_fields in rows:
         mid = _entry_stream_id(msg_id)
         fields = _decode_fields(raw_fields)
-        doc_id = _payload_doc_id(fields)
-        by_message_id[mid] = (mid, doc_id, fields, "stream")
+        identity = _payload_identity(fields, identity_field)
+        by_message_id[mid] = (mid, identity, fields, "stream")
         source_counts["stream"] += 1
 
     pending_ids = await _pending_ids(redis, spec, pending_count)
@@ -273,8 +308,8 @@ async def _read_legacy_entries(
             ", ".join(sorted(missing_pending, key=_stream_id_sort_key)[:10]),
         )
     for mid, fields in pending_rows.items():
-        doc_id = _payload_doc_id(fields)
-        by_message_id.setdefault(mid, (mid, doc_id, fields, "pel"))
+        identity = _payload_identity(fields, identity_field)
+        by_message_id.setdefault(mid, (mid, identity, fields, "pel"))
         source_counts["pel"] += 1
 
     entries.extend(
@@ -365,6 +400,200 @@ async def _migrate_lane(
     return dict(counts), inserted
 
 
+def _session_fair_keys(session_id: str) -> tuple[str, str, str]:
+    return (
+        task_stream_key(
+            SESSION_UPLOAD_LANE,
+            session_id,
+            root_key=SESSION_UPLOAD_ROOT_KEY,
+            entity_kind=SESSION_UPLOAD_ENTITY_KIND,
+        ),
+        inflight_key(
+            SESSION_UPLOAD_LANE,
+            session_id,
+            root_key=SESSION_UPLOAD_ROOT_KEY,
+            entity_kind=SESSION_UPLOAD_ENTITY_KIND,
+        ),
+        generation_key(
+            SESSION_UPLOAD_LANE,
+            session_id,
+            root_key=SESSION_UPLOAD_ROOT_KEY,
+            entity_kind=SESSION_UPLOAD_ENTITY_KIND,
+        ),
+    )
+
+
+def _session_registry_key() -> str:
+    return registry_key(
+        SESSION_UPLOAD_LANE, root_key=SESSION_UPLOAD_ROOT_KEY
+    )
+
+
+def _session_ready_key() -> str:
+    return ready_key(SESSION_UPLOAD_LANE, root_key=SESSION_UPLOAD_ROOT_KEY)
+
+
+async def _enqueue_session_fair_task(
+    redis: aioredis.Redis,
+    legacy_message_id: str,
+    task,
+    fields: dict[str, str],
+) -> bool:
+    task_stream, _inflight, _generation = _session_fair_keys(task.session_id)
+    fair_id = _fair_message_id(legacy_message_id)
+    journal_member = f"{SESSION_UPLOAD_LANE}:{legacy_message_id}"
+    tenant_scope = (
+        task.tenant_id or task.owner_user_id or "__anonymous__"
+    )
+    if await redis.sismember(SESSION_MIGRATION_JOURNAL_KEY, journal_member):
+        return False
+    existing = await redis.xrange(task_stream, min=fair_id, max=fair_id, count=1)
+    if existing:
+        await redis.sadd(_session_registry_key(), task.session_id)
+        await redis.hset(
+            entity_tenant_key(
+                SESSION_UPLOAD_LANE, root_key=SESSION_UPLOAD_ROOT_KEY
+            ),
+            task.session_id,
+            tenant_scope,
+        )
+        if await redis.zscore(_session_ready_key(), task.session_id) is None:
+            sequence = await redis.incr(
+                dispatch_sequence_key(
+                    SESSION_UPLOAD_LANE, root_key=SESSION_UPLOAD_ROOT_KEY
+                )
+            )
+            await redis.zadd(
+                _session_ready_key(), {task.session_id: sequence}
+            )
+        await redis.incr(
+            generation_key(
+                SESSION_UPLOAD_LANE,
+                task.session_id,
+                root_key=SESSION_UPLOAD_ROOT_KEY,
+                entity_kind=SESSION_UPLOAD_ENTITY_KIND,
+            )
+        )
+        await redis.sadd(SESSION_MIGRATION_JOURNAL_KEY, journal_member)
+        return False
+
+    await redis.xadd(task_stream, fields, id=fair_id)
+    await redis.sadd(_session_registry_key(), task.session_id)
+    await redis.hset(
+        entity_tenant_key(
+            SESSION_UPLOAD_LANE, root_key=SESSION_UPLOAD_ROOT_KEY
+        ),
+        task.session_id,
+        tenant_scope,
+    )
+    sequence = await redis.incr(
+        dispatch_sequence_key(
+            SESSION_UPLOAD_LANE, root_key=SESSION_UPLOAD_ROOT_KEY
+        )
+    )
+    await redis.zadd(_session_ready_key(), {task.session_id: sequence})
+    await redis.incr(
+        generation_key(
+            SESSION_UPLOAD_LANE,
+            task.session_id,
+            root_key=SESSION_UPLOAD_ROOT_KEY,
+            entity_kind=SESSION_UPLOAD_ENTITY_KIND,
+        )
+    )
+    await redis.sadd(SESSION_MIGRATION_JOURNAL_KEY, journal_member)
+    return True
+
+
+async def _migrate_session_lane(
+    redis: aioredis.Redis,
+    entries: list[tuple[str, str, dict[str, str], str]],
+    *,
+    dry_run: bool,
+) -> tuple[dict[str, int], int]:
+    counts: Counter[str] = Counter()
+    inserted = 0
+    codec = SessionUploadTaskCodec()
+    for legacy_message_id, file_id, fields, _source in entries:
+        parsed = codec.decode("migration", fields)
+        if parsed is None:
+            raise RuntimeError(
+                f"cannot decode legacy session task file_id={file_id}"
+            )
+        task = parsed[1]
+        if not task.session_id:
+            raise RuntimeError(
+                f"session task {file_id} has empty session_id"
+            )
+        counts[task.session_id] += 1
+        if not dry_run and await _enqueue_session_fair_task(
+            redis, legacy_message_id, task, fields
+        ):
+            inserted += 1
+    return dict(counts), inserted
+
+
+async def _verify_session_migration(
+    redis: aioredis.Redis,
+    expected: dict[str, int],
+) -> list[str]:
+    problems: list[str] = []
+    tenant_map = entity_tenant_key(
+        SESSION_UPLOAD_LANE, root_key=SESSION_UPLOAD_ROOT_KEY
+    )
+    for session_id, count in expected.items():
+        task_stream, _inflight, _generation = _session_fair_keys(session_id)
+        actual = await redis.xlen(task_stream)
+        if actual != count:
+            problems.append(
+                f"session/{session_id}: expected {count} entries, "
+                f"found {actual} in {task_stream}"
+            )
+        if not await redis.sismember(_session_registry_key(), session_id):
+            problems.append(
+                f"session/{session_id}: missing from fair registry"
+            )
+        if await redis.zscore(_session_ready_key(), session_id) is None:
+            problems.append(
+                f"session/{session_id}: missing from fair ready ZSET"
+            )
+        if not await redis.hexists(tenant_map, session_id):
+            problems.append(
+                f"session/{session_id}: missing tenant mapping"
+            )
+    return problems
+
+
+async def _session_migration_is_verified(redis: aioredis.Redis) -> bool:
+    status = await redis.hget(SESSION_MIGRATION_MARKER_KEY, "status")
+    if isinstance(status, bytes):
+        status = status.decode()
+    return status == "verified"
+
+
+async def _record_verified_session_migration(
+    redis: aioredis.Redis,
+    expected: dict[str, int],
+    inserted: int,
+) -> None:
+    await redis.hset(
+        SESSION_MIGRATION_MARKER_KEY,
+        mapping={
+            "status": "verified",
+            "verified_at": str(time.time()),
+            "inserted_total": str(inserted),
+            "expected": json.dumps(dict(sorted(expected.items()))),
+        },
+    )
+
+
+async def _cleanup_legacy_session(redis: aioredis.Redis) -> None:
+    await redis.delete(_SESSION_LEGACY_SPEC.stream_key)
+    logger.info(
+        "deleted legacy session Stream %s",
+        _SESSION_LEGACY_SPEC.stream_key,
+    )
+
+
 async def _verify(
     redis: aioredis.Redis,
     expected: dict[tuple[str, str], int],
@@ -418,6 +647,101 @@ async def _cleanup_legacy(redis: aioredis.Redis) -> None:
         logger.info("deleted legacy Stream %s", spec.stream_key)
 
 
+async def _run_session_migration(
+    redis: aioredis.Redis, args: argparse.Namespace
+) -> int:
+    if args.cleanup:
+        if args.dry_run:
+            logger.error("--cleanup cannot be combined with --dry-run")
+            return 2
+        if not await _session_migration_is_verified(redis):
+            logger.error(
+                "refusing session cleanup: no verified migration marker"
+            )
+            return 4
+        if not args.yes:
+            if not sys.stdin.isatty():
+                logger.error("refusing non-interactive cleanup without --yes")
+                return 2
+            answer = input("Delete legacy session upload Stream? [y/N] ")
+            if answer.strip().lower() not in {"y", "yes"}:
+                logger.info("session cleanup cancelled")
+                return 1
+        await _cleanup_legacy_session(redis)
+        return 0
+
+    if await _session_migration_is_verified(redis):
+        logger.info(
+            "session fair-queue migration is already verified; run with "
+            "--target session --cleanup after acceptance"
+        )
+        return 0
+
+    entries, source_counts = await _read_legacy_entries(
+        redis,
+        _SESSION_LEGACY_SPEC,
+        identity_field="file_id",
+    )
+    logger.info(
+        "legacy session lane: stream=%d pel=%d unique=%d",
+        source_counts["stream"],
+        source_counts["pel"],
+        len(entries),
+    )
+    expected: Counter[str] = Counter()
+    codec = SessionUploadTaskCodec()
+    for _mid, file_id, fields, _source in entries:
+        parsed = codec.decode("migration", fields)
+        if parsed is None:
+            raise RuntimeError(
+                f"cannot decode legacy session task file_id={file_id}"
+            )
+        expected[parsed[1].session_id] += 1
+    expected_dict = dict(expected)
+
+    if args.dry_run:
+        logger.info(
+            "dry-run: would migrate %d session task(s) across %d session(s)",
+            sum(expected_dict.values()),
+            len(expected_dict),
+        )
+        for session_id, count in sorted(expected_dict.items()):
+            logger.info("dry-run: session/%s -> %d task(s)", session_id, count)
+        return 0
+
+    if not args.yes:
+        if not sys.stdin.isatty():
+            logger.error("refusing non-interactive migration without --yes")
+            return 2
+        answer = input(
+            "Migrate legacy session upload queue into fair queues? [y/N] "
+        )
+        if answer.strip().lower() not in {"y", "yes"}:
+            logger.info("session migration cancelled")
+            return 1
+
+    _counts, inserted = await _migrate_session_lane(
+        redis, entries, dry_run=False
+    )
+    problems = await _verify_session_migration(redis, expected_dict)
+    if problems:
+        for problem in problems:
+            logger.error("verification failed: %s", problem)
+        return 3
+    await _record_verified_session_migration(
+        redis, expected_dict, inserted
+    )
+    logger.info(
+        "session fair-queue migration verification passed (inserted=%d)",
+        inserted,
+    )
+    logger.info(
+        "legacy session key retained for rollback; rerun with --target "
+        "session --cleanup after acceptance"
+    )
+    return 0
+
+
 async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
     redis_url = args.redis_url or settings.redis_url
@@ -425,6 +749,8 @@ async def run(args: argparse.Namespace) -> int:
     try:
         await redis.ping()
         logger.info("connected to Redis for fair-queue migration")
+        if getattr(args, "target", "document") == "session":
+            return await _run_session_migration(redis, args)
         if args.cleanup:
             if args.dry_run:
                 logger.error("--cleanup cannot be combined with --dry-run")
@@ -526,7 +852,13 @@ async def run(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Migrate legacy ingestion Streams into per-KB fair queues"
+        description="Migrate legacy Streams into fair document/session queues"
+    )
+    parser.add_argument(
+        "--target",
+        choices=("document", "session"),
+        default="document",
+        help="queue family to migrate (default: document)",
     )
     parser.add_argument("--redis-url", default="", help="override REDIS_URL")
     parser.add_argument(

@@ -175,7 +175,7 @@ class Settings(BaseSettings):
     pipeline_claim_min_idle_minutes: int = 65
     pipeline_embed_batch_size: int = 32  # Embedding 每批文本数
     # Embedding 全局并发：所有文档共享的并发上限，保护远程 Embedding 服务不被打爆
-    pipeline_embed_concurrency: int = 6
+    pipeline_embed_concurrency: int = 4
     # 单文档 Embedding 并发上限：限制单个文档最多占用多少个全局 slot，
     # 必须小于 pipeline_embed_concurrency，保证多文档之间交错执行、小文件不被大文件饿死
     pipeline_embed_per_doc_concurrency: int = 2
@@ -188,6 +188,16 @@ class Settings(BaseSettings):
     # 会话文件异步上传（session-upload-async-ws）——与文档入库快/慢道物理隔离，
     # 全部带安全默认值，缺配置不影响启动。
     session_upload_max_concurrent: int = 4  # 会话上传 worker 并发建索引数
+    session_upload_embedded_worker_enabled: bool = False
+    session_upload_target_parallelism: int = 4  # 多副本时的集群总并发
+    session_upload_session_max_inflight: int = 1
+    session_upload_tenant_max_inflight: int = 4
+    session_upload_lease_ttl_seconds: float = 90.0
+    session_upload_lease_renew_seconds: float = 30.0
+    session_upload_poll_ms: int = 100
+    session_upload_max_pending_files_per_session: int = 20
+    session_upload_embed_concurrency: int = 2
+    session_upload_embed_per_task_concurrency: int = 1
     session_upload_max_retries: int = 3  # 单任务失败重试上限（超限进 DLQ）
     session_upload_task_timeout_minutes: int = 30  # 单任务建索引总超时（分钟）
     session_upload_ws_max_conn_per_session: int = 20  # 单会话 WS 连接数上限（超限拒绝新连接）

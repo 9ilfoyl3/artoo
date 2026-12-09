@@ -91,6 +91,10 @@ backend/tests/*
 !backend/tests/test_fair_ingestion_behavior.py
 !backend/tests/test_migrate_fair_ingestion_queues.py
 !backend/tests/test_pipeline_queue.py
+!backend/tests/test_session_upload_queue.py
+!backend/tests/test_session_upload_worker.py
+!backend/tests/test_session_upload_enqueue.py
+!backend/tests/test_session_upload_embedding_pool.py
 !backend/tests/test_doc_loader.py
 !backend/tests/test_llm_stream_idle_watchdog.py
 

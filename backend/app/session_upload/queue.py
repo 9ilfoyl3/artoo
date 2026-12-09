@@ -1,19 +1,4 @@
-"""会话上传任务队列 - 基于 Redis Stream 的任务管理（会话上传特化）
-
-提供：
-- SessionUploadTask 会话上传任务消息数据结构
-- SessionUploadTaskCodec 负责 SessionUploadTask 的（反）序列化
-- SessionUploadQueue 会话上传队列，基于泛型 ``RedisStreamQueue`` 的薄特化
-
-设计见 session-upload-async-ws design C2：与业务无关的 Redis Stream 机制
-（DLQ / 崩溃恢复 / 毒消息治理 / XAUTOCLAIM）收敛到 ``RedisStreamQueue``，
-``SessionUploadQueue`` 仅负责注入 ``SessionUploadTask`` 的 codec 与默认 key，
-使用独立 stream ``session_upload:tasks`` / DLQ ``session_upload:dlq`` /
-group ``session-upload-workers``，与文档入库快/慢道队列物理隔离。
-
-注意：任务 payload 不带文件内容，也不依赖本地临时文件——worker 从 MinIO
-按 ``object_key`` 下载（``materialized_file``），与文档 worker 的权威存储路径一致。
-"""
+"""Per-session fair upload queue backed by Redis Streams."""
 
 from __future__ import annotations
 
@@ -26,53 +11,57 @@ from typing import Any
 
 import redis.asyncio as aioredis
 
-from app.pipeline.stream_queue import RedisStreamQueue
+from app.pipeline.fair_queue import FairStreamQueue
+from app.pipeline.fair_scheduler import (
+    DEFAULT_LEASE_RENEW_SECONDS,
+    DEFAULT_LEASE_TTL_SECONDS,
+    FairLaneSnapshot,
+    FairLease,
+)
+from app.pipeline.stream_queue import QueueStats
 
 __all__ = [
     "SessionUploadTask",
     "SessionUploadTaskCodec",
     "SessionUploadQueue",
+    "SessionUploadQueueStats",
     "get_session_upload_queue",
     "set_session_upload_queue",
 ]
 
 logger = logging.getLogger("session_upload.queue")
 
+SESSION_UPLOAD_ROOT_KEY = "session_upload:fair"
+SESSION_UPLOAD_ENTITY_KIND = "session"
+SESSION_UPLOAD_LANE = "interactive"
+SESSION_UPLOAD_DLQ_KEY = "session_upload:dlq"
+SESSION_UPLOAD_GROUP_NAME = "session-upload-workers"
+
 
 @dataclass
 class SessionUploadTask:
-    """会话上传建索引任务消息结构
-
-    payload 不含文件内容：worker 从 MinIO 按 ``object_key`` 下载原件处理，
-    跨进程无共享文件系统假设。
-    """
+    """A durable session attachment indexing task."""
 
     file_id: str
     session_id: str
     tenant_id: str | None
     owner_user_id: str | None
-    object_key: str        # MinIO 原件 key
+    object_key: str
     ext: str
     filename: str
     retry_count: int = 0
-    created_at: float = 0.0  # timestamp
-    trace_id: str = ""       # UUID4
+    created_at: float = 0.0
+    trace_id: str = ""
 
 
 class SessionUploadTaskCodec:
-    """``SessionUploadTask`` 的 Redis Stream 编解码器（注入泛型队列以解耦）。
-
-    - ``encode``：入队前补全 created_at / trace_id（原地修改传入消息，与
-      ``TaskMessageCodec`` 行为一致），并以单一 ``data`` JSON 信封序列化。
-    - ``decode``：反序列化回 ``SessionUploadTask``，损坏消息返回 ``None``。
-    """
+    """Redis Stream codec for session upload tasks."""
 
     def encode(self, task: SessionUploadTask) -> dict[str, str]:
         if task.created_at == 0.0:
             task.created_at = time.time()
         if not task.trace_id:
             task.trace_id = str(uuid.uuid4())
-        # Redis Stream 要求所有值为 str/bytes
         return {"data": json.dumps(asdict(task))}
 
     def decode(
@@ -99,75 +88,135 @@ class SessionUploadTaskCodec:
                 trace_id=data.get("trace_id", ""),
             )
             return (mid, task_msg)
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
-            logger.error("Failed to parse message: %s", e)
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            logger.error("Failed to parse session upload message: %s", exc)
             return None
 
 
-class SessionUploadQueue(RedisStreamQueue[SessionUploadTask]):
-    """Redis Stream 会话上传任务队列（``RedisStreamQueue`` 的薄特化）
-
-    仅注入 ``SessionUploadTaskCodec`` 与会话上传默认 key，全部通用机制
-    （enqueue/consume/ack/move_to_dlq/claim_pending/get_stats/_ensure_group、
-    投递次数治理、毒消息判定、XAUTOCLAIM 崩溃恢复）继承自泛型基类。
-    独立 stream / DLQ / group 与文档入库队列物理隔离。
-    """
+class SessionUploadQueue(FairStreamQueue[SessionUploadTask]):
+    """Fair queue where each chat session owns one Stream."""
 
     def __init__(
         self,
         redis_client: aioredis.Redis,
-        stream_key: str = "session_upload:tasks",
-        dlq_key: str = "session_upload:dlq",
-        group_name: str = "session-upload-workers",
+        stream_key: str = SESSION_UPLOAD_ROOT_KEY,
+        dlq_key: str = SESSION_UPLOAD_DLQ_KEY,
+        group_name: str = SESSION_UPLOAD_GROUP_NAME,
         codec: SessionUploadTaskCodec | None = None,
+        *,
+        lane: str = SESSION_UPLOAD_LANE,
+        target_parallelism: int = 4,
+        max_session_inflight: int = 1,
+        max_tenant_inflight: int = 4,
+        lease_ttl_seconds: float = DEFAULT_LEASE_TTL_SECONDS,
+        lease_renew_seconds: float = DEFAULT_LEASE_RENEW_SECONDS,
     ):
-        # codec 参数供泛型基类 ``create`` 工厂回构造时注入；直接构造时用默认
-        # SessionUploadTaskCodec，保持调用方（无需传 codec）签名简洁。
         super().__init__(
             redis_client=redis_client,
             codec=codec or SessionUploadTaskCodec(),
-            stream_key=stream_key,
+            entity_id=lambda task: task.session_id,
+            tenant_id=self._tenant_scope,
             dlq_key=dlq_key,
             group_name=group_name,
+            lane=lane,
+            target_parallelism=target_parallelism,
+            max_entity_inflight=max_session_inflight,
+            max_tenant_inflight=max_tenant_inflight,
+            lease_ttl_seconds=lease_ttl_seconds,
+            lease_renew_seconds=lease_renew_seconds,
+            root_key=SESSION_UPLOAD_ROOT_KEY,
+            entity_kind=SESSION_UPLOAD_ENTITY_KIND,
+            stream_key=stream_key,
         )
+
+    @staticmethod
+    def _tenant_scope(task: SessionUploadTask) -> str:
+        return task.tenant_id or task.owner_user_id or "__anonymous__"
 
     @classmethod
     async def create(
         cls,
         redis_url: str,
-        stream_key: str = "session_upload:tasks",
-        dlq_key: str = "session_upload:dlq",
-        group_name: str = "session-upload-workers",
+        stream_key: str = SESSION_UPLOAD_ROOT_KEY,
+        dlq_key: str = SESSION_UPLOAD_DLQ_KEY,
+        group_name: str = SESSION_UPLOAD_GROUP_NAME,
+        *,
+        lane: str = SESSION_UPLOAD_LANE,
+        target_parallelism: int = 4,
+        max_session_inflight: int = 1,
+        max_tenant_inflight: int = 4,
+        lease_ttl_seconds: float = DEFAULT_LEASE_TTL_SECONDS,
+        lease_renew_seconds: float = DEFAULT_LEASE_RENEW_SECONDS,
     ) -> "SessionUploadQueue | None":
-        """工厂方法，Redis 不可用时返回 None"""
-        queue = await super().create(
-            redis_url=redis_url,
+        generic = await FairStreamQueue.create(
+            redis_url,
             codec=SessionUploadTaskCodec(),
+            entity_id=lambda task: task.session_id,
+            tenant_id=cls._tenant_scope,
+            dlq_key=dlq_key,
+            group_name=group_name,
+            lane=lane,
+            target_parallelism=target_parallelism,
+            max_entity_inflight=max_session_inflight,
+            max_tenant_inflight=max_tenant_inflight,
+            lease_ttl_seconds=lease_ttl_seconds,
+            lease_renew_seconds=lease_renew_seconds,
+            root_key=SESSION_UPLOAD_ROOT_KEY,
+            entity_kind=SESSION_UPLOAD_ENTITY_KIND,
+            stream_key=stream_key,
+        )
+        if generic is None:
+            return None
+        return cls(
+            redis_client=generic._redis,
             stream_key=stream_key,
             dlq_key=dlq_key,
             group_name=group_name,
+            lane=lane,
+            target_parallelism=target_parallelism,
+            max_session_inflight=max_session_inflight,
+            max_tenant_inflight=max_tenant_inflight,
+            lease_ttl_seconds=lease_ttl_seconds,
+            lease_renew_seconds=lease_renew_seconds,
         )
-        return queue  # type: ignore[return-value]
+
+    async def claim_pending(
+        self,
+        consumer_name: str,
+        *,
+        session_id: str,
+        min_idle_ms: int = 60000,
+        max_delivery_count: int | None = None,
+        on_poison_pill=None,
+        count: int | None = None,
+    ) -> list[tuple[str, SessionUploadTask]]:
+        return await super().claim_pending(
+            consumer_name,
+            entity_id=session_id,
+            min_idle_ms=min_idle_ms,
+            max_delivery_count=max_delivery_count,
+            on_poison_pill=on_poison_pill,
+            count=count,
+        )
+
+    async def remove_session(self, session_id: str) -> None:
+        await self.remove_entity(session_id)
 
 
-# ---------- 进程内单例访问器 ----------
-#
-# 会话上传队列为跨请求共享的进程级资源（持有 Redis 连接）。API 进程在启动
-# （main.py lifespan，任务 8）时通过 ``set_session_upload_queue`` 注入创建好的
-# 队列实例；``enqueue_upload`` 等调用方通过 ``get_session_upload_queue`` 读取。
-#
-# 未初始化 / Redis 不可用时返回 None——调用方据此快速失败（路由转 503），
-# 不做进程内降级（避免重启丢任务，见 design C7 / REQ-1）。
+class SessionUploadQueueStats(QueueStats):
+    """Explicit response model alias for the session upload lane."""
+
+    ready_sessions: int = 0
+    active_session_leases: int = 0
+
 
 _queue_instance: "SessionUploadQueue | None" = None
 
 
 def get_session_upload_queue() -> "SessionUploadQueue | None":
-    """获取进程内 ``SessionUploadQueue`` 单例（未初始化 / 不可用时返回 None）。"""
     return _queue_instance
 
 
 def set_session_upload_queue(queue: "SessionUploadQueue | None") -> None:
-    """设置进程内 ``SessionUploadQueue`` 单例（应用启动时注入，测试可重置）。"""
     global _queue_instance
     _queue_instance = queue

@@ -194,6 +194,9 @@ class DocumentPipeline:
         asr_manager: "ASRManager | None" = None,
         graph_queue: "GraphTaskQueue | None" = None,
         summary_queue: object | None = None,
+        embed_concurrency: int | None = None,
+        embed_per_doc_concurrency: int | None = None,
+        embed_semaphore_pool: str = "document",
     ):
         self.milvus = milvus_client
         self.db_session_factory = db_session_factory
@@ -211,8 +214,17 @@ class DocumentPipeline:
         self.embedder = PipelineEmbedder(
             model_manager=model_manager,
             batch_size=settings.pipeline_embed_batch_size,
-            concurrency=settings.pipeline_embed_concurrency,
-            per_doc_concurrency=settings.pipeline_embed_per_doc_concurrency,
+            concurrency=(
+                embed_concurrency
+                if embed_concurrency is not None
+                else settings.pipeline_embed_concurrency
+            ),
+            per_doc_concurrency=(
+                embed_per_doc_concurrency
+                if embed_per_doc_concurrency is not None
+                else settings.pipeline_embed_per_doc_concurrency
+            ),
+            semaphore_pool=embed_semaphore_pool,
         )
 
     # ------------------------------------------------------------------

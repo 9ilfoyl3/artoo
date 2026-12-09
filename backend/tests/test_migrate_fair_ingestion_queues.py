@@ -14,6 +14,7 @@ import pytest
 from app.pipeline.queue import TaskMessage, TaskMessageCodec
 from app.pipeline.stream_queue import RedisStreamQueue
 from scripts import migrate_fair_ingestion_queues as migration
+from app.session_upload.queue import SessionUploadTask, SessionUploadTaskCodec
 
 pytestmark = pytest.mark.asyncio
 
@@ -23,12 +24,14 @@ def _params(
     dry_run: bool = False,
     cleanup: bool = False,
     yes: bool = True,
+    target: str = "document",
 ) -> argparse.Namespace:
     return argparse.Namespace(
         redis_url="redis://unused",
         dry_run=dry_run,
         cleanup=cleanup,
         yes=yes,
+        target=target,
     )
 
 
@@ -61,6 +64,32 @@ async def _add_legacy(
     if consume:
         await queue.consume("legacy-worker", count=1, block_ms=50)
     return message_id
+
+
+def _session_task(
+    file_id: str, session_id: str, tenant_id: str = "tenant-1"
+) -> SessionUploadTask:
+    return SessionUploadTask(
+        file_id=file_id,
+        session_id=session_id,
+        tenant_id=tenant_id,
+        owner_user_id="user-1",
+        object_key=f"sessions/{session_id}/{file_id}.pdf",
+        ext="pdf",
+        filename=f"{file_id}.pdf",
+    )
+
+
+async def _add_legacy_session(redis, task: SessionUploadTask) -> str:
+    queue = RedisStreamQueue[SessionUploadTask](
+        redis_client=redis,
+        codec=SessionUploadTaskCodec(),
+        stream_key=migration._SESSION_LEGACY_SPEC.stream_key,
+        dlq_key="session_upload:dlq",
+        group_name=migration._SESSION_LEGACY_SPEC.group_name,
+    )
+    await queue._ensure_group()
+    return await queue.enqueue(task)
 
 
 async def _fair_entries(redis, lane: str, kb_id: str):
@@ -287,3 +316,66 @@ async def test_migration_sets_fair_generation(monkeypatch):
     assert rc == 0
     generation = await redis.get("pipeline:fair:fast:kb:kb-a:generation")
     assert int(generation) >= 1
+
+
+async def test_session_migration_builds_fair_queues(monkeypatch):
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=False)
+    await _add_legacy_session(redis, _session_task("file-a1", "session-a"))
+    await _add_legacy_session(redis, _session_task("file-a2", "session-a"))
+    await _add_legacy_session(
+        redis,
+        _session_task("file-b1", "session-b", tenant_id="tenant-b"),
+    )
+
+    monkeypatch.setattr(
+        migration,
+        "get_settings",
+        lambda: type("S", (), {"redis_url": "redis://unused"})(),
+    )
+    monkeypatch.setattr(
+        migration.aioredis,
+        "from_url",
+        lambda _url, **_kwargs: redis,
+    )
+
+    assert await migration.run(_params(target="session")) == 0
+    assert await migration._session_migration_is_verified(redis)
+    assert await redis.xlen(
+        migration._session_fair_keys("session-a")[0]
+    ) == 2
+    assert await redis.xlen(
+        migration._session_fair_keys("session-b")[0]
+    ) == 1
+    tenant_map = migration.entity_tenant_key(
+        migration.SESSION_UPLOAD_LANE,
+        root_key=migration.SESSION_UPLOAD_ROOT_KEY,
+    )
+    assert await redis.hget(tenant_map, "session-b") == b"tenant-b"
+
+
+async def test_session_cleanup_does_not_replay_consumed_tasks(monkeypatch):
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=False)
+    await _add_legacy_session(redis, _session_task("file-a1", "session-a"))
+
+    monkeypatch.setattr(
+        migration,
+        "get_settings",
+        lambda: type("S", (), {"redis_url": "redis://unused"})(),
+    )
+    monkeypatch.setattr(
+        migration.aioredis,
+        "from_url",
+        lambda _url, **_kwargs: redis,
+    )
+
+    assert await migration.run(_params(target="session")) == 0
+    fair_stream = migration._session_fair_keys("session-a")[0]
+    await redis.delete(fair_stream)
+
+    assert await migration.run(
+        _params(target="session", cleanup=True)
+    ) == 0
+    assert await redis.xlen(fair_stream) == 0
+    assert not await redis.exists(
+        migration._SESSION_LEGACY_SPEC.stream_key
+    )

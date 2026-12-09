@@ -46,8 +46,11 @@ class _LoopBoundSemaphore:
         return self._sem
 
 
-_embed_global = _LoopBoundSemaphore(
+_embed_document = _LoopBoundSemaphore(
     lambda: get_settings().pipeline_embed_concurrency
+)
+_embed_session = _LoopBoundSemaphore(
+    lambda: get_settings().session_upload_embed_concurrency
 )
 _ocr_global = _LoopBoundSemaphore(
     lambda: get_settings().pipeline_ocr_concurrency
@@ -57,9 +60,13 @@ _asr_global = _LoopBoundSemaphore(
 )
 
 
-def get_embed_semaphore() -> asyncio.Semaphore:
-    """获取进程级全局 Embedding 并发信号量（所有文档共享）。"""
-    return _embed_global.get()
+def get_embed_semaphore(pool: str = "document") -> asyncio.Semaphore:
+    """Return the process-local Embedding gate for one workload class."""
+    if pool == "session":
+        return _embed_session.get()
+    if pool != "document":
+        raise ValueError(f"unknown embedding pool: {pool}")
+    return _embed_document.get()
 
 
 def get_ocr_semaphore() -> asyncio.Semaphore:
@@ -74,8 +81,10 @@ def get_asr_semaphore() -> asyncio.Semaphore:
 
 def reset_for_tests() -> None:
     """测试辅助：清空缓存的信号量，强制下次按当前配置/循环重建。"""
-    _embed_global._sem = None
-    _embed_global._loop = None
+    _embed_document._sem = None
+    _embed_document._loop = None
+    _embed_session._sem = None
+    _embed_session._loop = None
     _ocr_global._sem = None
     _ocr_global._loop = None
     _asr_global._sem = None

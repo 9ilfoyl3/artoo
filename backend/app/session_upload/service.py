@@ -33,12 +33,18 @@ import os
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as sa_delete, func, select
 
-from app.api.errors import EmptyDocumentContentError, FileTooLargeError
+from app.api.errors import (
+    EmptyDocumentContentError,
+    FileTooLargeError,
+    SessionUploadQueueFullError,
+)
+from app.config import get_settings
 from app.pipeline.factory import create_pipeline
 from app.schema.db import SessionChunk, SessionFile
 from app.session_upload.events import (
@@ -163,7 +169,9 @@ class SessionUploadService:
         # 延迟解析 Milvus 单例：测试场景未配置 Milvus 时不阻塞导入。
         self._milvus = milvus_client
         self._db_session_factory = db_session_factory or async_session
-        self._pipeline_factory = pipeline_factory or create_pipeline
+        self._pipeline_factory = pipeline_factory or partial(
+            create_pipeline, profile="session"
+        )
         # 队列 / 事件总线均惰性解析为进程单例（测试可显式注入）。
         self._queue = queue
         self._event_bus = event_bus
@@ -357,6 +365,21 @@ class SessionUploadService:
         queue = self.queue
         if queue is None:
             raise RuntimeError("会话上传队列不可用，请稍后重试")
+
+        pending_limit = get_settings().session_upload_max_pending_files_per_session
+        if pending_limit > 0:
+            async with self._db_session_factory() as session:
+                pending = await session.scalar(
+                    select(func.count(SessionFile.id)).where(
+                        SessionFile.session_id == session_id,
+                        SessionFile.status.in_(("queued", "processing")),
+                    )
+                )
+            if int(pending or 0) >= pending_limit:
+                raise SessionUploadQueueFullError(
+                    f"当前会话排队中的附件已达上限（{pending_limit}），"
+                    "请等待处理完成后再上传"
+                )
 
         # 3) 存 MinIO 原件（权威长期存储，worker 从此下载）
         ext = Path(filename).suffix.lstrip(".").lower()
@@ -971,6 +994,15 @@ class SessionUploadService:
         except Exception as e:
             logger.warning(
                 "会话 %s session_chunks 清理失败（非致命）: %s", session_id, e
+            )
+
+        try:
+            queue = self.queue
+            if queue is not None:
+                await queue.remove_session(session_id)
+        except Exception as e:
+            logger.warning(
+                "会话 %s 公平队列清理失败（非致命）: %s", session_id, e
             )
 
         try:

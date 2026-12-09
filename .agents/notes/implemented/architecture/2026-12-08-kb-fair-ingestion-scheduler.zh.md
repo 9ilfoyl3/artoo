@@ -52,6 +52,8 @@ pipeline:fair:{lane}:kb:{kb_id}:generation
 
 部署需要显式观测 ready KB 数、单 KB inflight、最老等待时间、迁移计数、租约续期失败和旧 key 保留状态。删除知识库时会移除其公平队列 Stream、registry 成员、ready 成员、inflight 集合和 generation key。
 
+调度器随后在 [session-upload-fair-queue](2026-12-09-session-upload-fair-queue.zh.md) 中泛化并复用于交互式会话附件上传。
+
 ## Testing
 
 迁移回归使用 fakeredis 覆盖：
@@ -64,7 +66,7 @@ pipeline:fair:{lane}:kb:{kb_id}:generation
 
 `backend/tests/test_fair_scheduler.py`、`test_pipeline_queue.py` 与 `test_fair_ingestion_behavior.py` 覆盖最久未服务选择、单 KB 在途上限动态降低、单 KB 占用空闲能力、租约过期、generation 守卫的空 Stream、PEL 恢复辅助、DLQ 行为、慢道队列构造，以及“大 KB 未完成前后续 KB 已开始”的 130 文档回归。
 
-聚焦的队列、调度、Worker、迁移、会话上传和图谱回归集通过 95 项。完整后端套件通过 918 项，另有 `test_kb_list_count_filter.py` 中 3 个既有 `client` fixture setup 错误。
+聚焦的队列、调度、Worker、迁移、会话上传和图谱回归集通过 97 项。完整后端套件通过 922 项，另有 `test_kb_list_count_filter.py` 中 3 个既有 `client` fixture setup 错误。
 
 租约续期会显式延长 inflight key 的 TTL，避免运行时间超过一个租约窗口的文档悄然丢失 KB 并发账目。迁移回归同时验证：校验标记不存在时 cleanup 必须拒绝执行，且初次迁移后已被消费的公平任务不会被 cleanup 重新创建。
 
