@@ -19,7 +19,7 @@
 #   bash install.sh logs [服务名] [条数]  # 查看日志（默认全部应用，100条）
 #   bash install.sh status       # 查看服务状态
 #
-# 服务名: migrate / backend / worker / frontend / postgres / milvus / redis / etcd / minio / neo4j
+# 服务名: migrate / backend / worker / session-upload-worker / frontend / ...
 # ============================================================
 set -euo pipefail
 
@@ -49,7 +49,7 @@ fi
 # 中间件 / 应用服务清单（按显式服务名启动，不依赖 profiles）。
 # 图谱开启时 neo4j 会被追加进中间件清单（见 resolve_infra_services）。
 INFRA_SERVICES="etcd minio milvus postgres redis"
-APP_SERVICES="backend worker frontend"
+APP_SERVICES="backend worker session-upload-worker frontend"
 MIGRATE_SERVICE="migrate"
 BACKEND_IMAGE="artoo-backend:latest"
 FRONTEND_IMAGE="artoo-frontend:latest"
@@ -164,7 +164,7 @@ wait_infra_healthy() {
   echo "  ⚠️ 部分中间件可能未就绪，请检查: docker ps --filter name=arag-"
 }
 
-# 在启动/重建 backend 或 worker 前执行一次性迁移。迁移服务带 advisory lock 和
+# 在启动/重建 backend、worker 或 session-upload-worker 前执行一次性迁移。
 # lock_timeout，不会让多个 uvicorn worker 并行 DDL 或无限等待 Worker 长事务。
 run_migrations() {
   echo "=== 执行数据库迁移 ==="
@@ -244,7 +244,7 @@ do_start() {
   ensure_compose_compat
   if [[ -n "$SERVICE" ]]; then
     echo "=== 启动服务: $SERVICE ==="
-    if [[ "$SERVICE" == "backend" || "$SERVICE" == "worker" ]]; then
+    if [[ "$SERVICE" == "backend" || "$SERVICE" == "worker" || "$SERVICE" == "session-upload-worker" ]]; then
       run_migrations
     fi
     $COMPOSE_CMD -f "$COMPOSE_FILE" up -d "$SERVICE"
@@ -277,10 +277,10 @@ do_restart() {
     echo "=== 重启服务: $SERVICE(不重建容器、不加载镜像)==="
     case "$SERVICE" in
       backend)
-        $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker backend || true
+        $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker session-upload-worker backend || true
         run_migrations
         $COMPOSE_CMD -f "$COMPOSE_FILE" up -d backend
-        $COMPOSE_CMD -f "$COMPOSE_FILE" up -d worker
+        $COMPOSE_CMD -f "$COMPOSE_FILE" up -d worker session-upload-worker
         ;;
       worker)
         $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker || true
@@ -297,10 +297,10 @@ do_restart() {
   else
     echo "=== 重启应用(不重建容器、不加载镜像)==="
     # 先停 Worker/Backend，迁移完成后再恢复，避免文档长事务或 API 查询阻塞 DDL。
-    $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker backend || true
+    $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker session-upload-worker backend || true
     run_migrations
     $COMPOSE_CMD -f "$COMPOSE_FILE" up -d backend frontend
-    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d worker
+    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d worker session-upload-worker
   fi
   echo ""
   echo "=== 重启完成 ==="
@@ -352,13 +352,13 @@ do_update() {
   echo "[2/3] 处理 compose 文件兼容性..."
   ensure_compose_compat
 
-  # 仅 backend/worker 更新需要迁移。重建前先停 Worker；迁移成功后才允许其恢复，
+  # backend/worker/session-upload-worker 更新需要迁移。重建前先停 Worker；
   # 避免长期文档事务与 backend 启动 DDL 形成锁队列。
-  if [[ -z "$SERVICE" || "$SERVICE" == "backend" || "$SERVICE" == "worker" ]]; then
+  if [[ -z "$SERVICE" || "$SERVICE" == "backend" || "$SERVICE" == "worker" || "$SERVICE" == "session-upload-worker" ]]; then
     if [[ -z "$SERVICE" || "$SERVICE" == "backend" ]]; then
-      $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker backend || true
+      $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker session-upload-worker backend || true
     else
-      $COMPOSE_CMD -f "$COMPOSE_FILE" stop worker || true
+      $COMPOSE_CMD -f "$COMPOSE_FILE" stop "$SERVICE" || true
     fi
     run_migrations
   fi
@@ -367,7 +367,7 @@ do_update() {
     echo "[3/3] 重建容器: $SERVICE..."
     if [[ "$SERVICE" == "backend" ]]; then
       $COMPOSE_CMD -f "$COMPOSE_FILE" up -d --force-recreate backend
-      $COMPOSE_CMD -f "$COMPOSE_FILE" up -d worker
+      $COMPOSE_CMD -f "$COMPOSE_FILE" up -d worker session-upload-worker
     else
       $COMPOSE_CMD -f "$COMPOSE_FILE" up -d --force-recreate "$SERVICE"
     fi

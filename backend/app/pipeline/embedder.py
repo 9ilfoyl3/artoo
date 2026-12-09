@@ -28,7 +28,15 @@ class PipelineEmbedder:
     # BGE-M3 支持 8192 tokens，中文约 1.5 字符/token，保守取 8000 字符
     MAX_EMBED_CHARS = 8000
 
-    def __init__(self, embed_provider: EmbedProvider = None, batch_size: int = 32, concurrency: int = 8, per_doc_concurrency: int | None = None, model_manager=None):
+    def __init__(
+        self,
+        embed_provider: EmbedProvider = None,
+        batch_size: int = 32,
+        concurrency: int = 8,
+        per_doc_concurrency: int | None = None,
+        model_manager=None,
+        semaphore_pool: str = "document",
+    ):
         """初始化向量化器
 
         Args:
@@ -43,6 +51,7 @@ class PipelineEmbedder:
         self._direct_provider = embed_provider
         self.batch_size = batch_size
         self.concurrency = concurrency
+        self.semaphore_pool = semaphore_pool
         self.per_doc_concurrency = (
             per_doc_concurrency if per_doc_concurrency is not None
             else min(concurrency, 2)
@@ -131,7 +140,7 @@ class PipelineEmbedder:
         # 双层信号量保证：① 对远程 Embedding 服务的总并发恒定可控；
         # ② 单个大文档不会独占全部全局 slot，多文档之间能交错执行。
         from app.pipeline.concurrency import get_embed_semaphore
-        global_sem = get_embed_semaphore()
+        global_sem = get_embed_semaphore(self.semaphore_pool)
         doc_sem = asyncio.Semaphore(self.per_doc_concurrency)
         results: list[tuple[list[list[float]], list[dict[int, float]]]] = [None] * len(batches)
         completed_count = 0

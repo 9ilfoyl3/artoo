@@ -13,19 +13,21 @@
 - 单任务处理总超时（``asyncio.wait_for``）：超时置 ``SessionFile.status=failed`` + ACK。
 - 失败重试指数退避重新入队，超上限移入 DLQ。
 - 毒消息（反复崩溃超投递上限）回调置 ``SessionFile.status=failed``（``claim_pending``）。
-- ``claim_pending`` 周期性回收 PEL 孤儿任务（崩溃恢复）。
+- 周期性把有 PEL 的会话重新加入 fair ready（崩溃恢复）。
 - 幂等跳过已 completed 的文件（``process_task`` 内亦有幂等检查，此处为轻量前置跳过）。
 - 复用 ``PipelineWorker`` 的 embedding 健康检查 / 熔断等待逻辑：启动前及熔断打开时
   轮询等待 embedding 服务可用，连续失败超阈值触发熔断暂停消费，避免 embedding 挂掉
   时反复失败刷 DLQ（任务 6.2 / REQ-9）。
 
-与文档入库 ``PipelineWorker`` / ``TaskQueue`` 物理隔离（独立 stream / group / DLQ）。
+与文档入库 ``PipelineWorker`` / ``TaskQueue`` 物理隔离，并按
+``session_id`` 使用独立公平 Stream。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import socket
 import time
 from typing import TYPE_CHECKING
@@ -33,6 +35,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from app.config import get_settings
+from app.pipeline.fair_scheduler import FairLease
 from app.schema.db import SessionFile
 from app.session_upload.events import make_failed
 from app.storage.database import async_session
@@ -71,10 +74,9 @@ def _non_retryable_errors() -> tuple[type[BaseException], ...]:
 class SessionUploadWorker:
     """会话上传建索引工作进程，消费 Redis Stream 任务。
 
-    启动后先 ``claim_pending()`` 回收上一实例遗留在 PEL 中的孤儿任务，再循环
-    ``consume()`` 新任务。使用 ``asyncio.Semaphore`` 控制并发建索引数。建索引本体
-    委托 ``SessionUploadService.process_task``；本类只做超时保护 / 重试 / DLQ /
-    毒消息 / 崩溃恢复的队列机械。
+    主循环先取得本地执行容量和 per-session 公平租约，再读取新任务或 PEL。
+    建索引本体委托 ``SessionUploadService.process_task``；本类只做超时保护 /
+    重试 / DLQ / 毒消息 / 崩溃恢复的队列机械。
     """
 
     def __init__(
@@ -117,8 +119,11 @@ class SessionUploadWorker:
 
         self.semaphore = asyncio.Semaphore(self._max_concurrent)
         self._running = False
-        self._consumer_name = f"session-upload-worker-{socket.gethostname()}"
+        self._consumer_name = (
+            f"session-upload-worker-{socket.gethostname()}-{os.getpid()}"
+        )
         self._tasks: set[asyncio.Task] = set()
+        self._fair_poll_ms = max(10, int(settings.session_upload_poll_ms))
 
         # embedding 健康检查 / 熔断状态（任务 6.2）。会话上传与文档入库共享同一 embedding
         # 服务，故直接复用 pipeline_* 健康检查/熔断配置（防御式 getattr 带安全默认，
@@ -184,22 +189,53 @@ class SessionUploadWorker:
                 print("[SessionUploadWorker] ✅ Embedding 服务恢复，继续消费")
                 logger.info("Circuit breaker CLOSED, resuming consumption")
 
-            # 周期性回收 PEL 孤儿任务（崩溃恢复）。放在 consume 之前，确保即使本进程
-            # 一直存活，也能接管其他已死 Worker 的遗留任务，以及本进程上次崩溃后重启
-            # 过快（idle 未达阈值）漏掉的任务。
+            # 周期性把有 PEL 的 session 重新标记为 ready。
             if time.monotonic() - self._last_claim_at >= self._claim_interval:
                 await self._reclaim_orphan_tasks()
 
             try:
-                messages = await self._queue.consume(
-                    self._consumer_name, count=1, block_ms=5000
-                )
-                for message_id, task in messages:
-                    worker_task = asyncio.create_task(
-                        self._process_task(message_id, task)
+                await self._wait_for_task_capacity()
+                if not self._running:
+                    break
+                lease = await self._queue.acquire()
+                if lease is None:
+                    await asyncio.sleep(self._fair_poll_ms / 1000)
+                    continue
+
+                if await self._queue.has_pending(lease.entity_id):
+                    messages = await self._queue.claim_one(
+                        self._consumer_name,
+                        lease=lease,
+                        min_idle_ms=self._claim_min_idle_ms,
+                        max_delivery_count=self._claim_max_delivery,
+                        on_poison_pill=self._on_poison_pill,
                     )
-                    self._tasks.add(worker_task)
-                    worker_task.add_done_callback(self._tasks.discard)
+                else:
+                    messages = []
+                if not messages:
+                    messages = await self._queue.consume(
+                        self._consumer_name,
+                        count=1,
+                        block_ms=self._fair_poll_ms,
+                        lease=lease,
+                    )
+                if not messages:
+                    if await self._queue.has_pending(lease.entity_id):
+                        await self._queue.mark_pending(lease.entity_id)
+                    else:
+                        observed = await self._queue.generation(lease.entity_id)
+                        await self._queue.mark_empty_if_unchanged(
+                            lease.entity_id, observed
+                        )
+                    await self._queue.discard_release(lease)
+                    continue
+
+                message_id, task = messages[0]
+                worker_task = asyncio.create_task(
+                    self._process_task(message_id, task, lease=lease)
+                )
+                self._tasks.add(worker_task)
+                worker_task.add_done_callback(self._tasks.discard)
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -211,6 +247,10 @@ class SessionUploadWorker:
         self._running = False
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+
+    async def _wait_for_task_capacity(self) -> None:
+        while self._running and len(self._tasks) >= self._max_concurrent:
+            await asyncio.sleep(0.05)
 
     async def _wait_for_embedding_service(self) -> None:
         """轮询等待 embedding 服务可用（复用 PipelineWorker 逻辑）。
@@ -274,33 +314,18 @@ class SessionUploadWorker:
             )
 
     async def _reclaim_orphan_tasks(self) -> None:
-        """认领 PEL 中 idle 超时的孤儿消息并重新处理（崩溃恢复）。
-
-        使用 ``self._claim_min_idle_ms``（已强制 > task_timeout）作为阈值，确保不会
-        抢走正在被合法处理的消息。毒消息（投递次数超 max_retries）由 claim_pending
-        内部直接移入 DLQ 并回调 ``_on_poison_pill`` 置 failed，不会返回到这里。
-        """
+        """Re-add sessions with PEL work to the fair ready set."""
         self._last_claim_at = time.monotonic()
-        try:
-            pending = await self._queue.claim_pending(
-                self._consumer_name,
-                min_idle_ms=self._claim_min_idle_ms,
-                max_delivery_count=self._claim_max_delivery,
-                on_poison_pill=self._on_poison_pill,
-            )
-        except Exception as e:
-            logger.warning("Failed to claim pending session upload tasks: %s", e)
-            return
-
-        if not pending:
-            return
-
-        print(f"[SessionUploadWorker] ♻️ 回收 {len(pending)} 个 PEL 孤儿任务重新处理")
-        logger.info("Reclaimed %d orphan session upload task(s) from PEL", len(pending))
-        for message_id, task in pending:
-            worker_task = asyncio.create_task(self._process_task(message_id, task))
-            self._tasks.add(worker_task)
-            worker_task.add_done_callback(self._tasks.discard)
+        for session_id in await self._queue.registry_snapshot():
+            try:
+                if await self._queue.has_pending(session_id):
+                    await self._queue.mark_pending(session_id)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to restore session upload ready state for %s: %s",
+                    session_id,
+                    exc,
+                )
 
     async def _on_poison_pill(self, task: "SessionUploadTask", reason: str) -> None:
         """毒消息被移入 DLQ 后的回调：将对应会话文件标记为 failed。
@@ -316,7 +341,11 @@ class SessionUploadWorker:
         await self._mark_failed(task, f"重复崩溃，已停止重试: {reason}")
 
     async def _process_task(
-        self, message_id: str, task: "SessionUploadTask"
+        self,
+        message_id: str,
+        task: "SessionUploadTask",
+        *,
+        lease: FairLease,
     ) -> None:
         """处理单个任务（幂等前置跳过 + 并发信号量 + 总超时保护）。
 
@@ -327,68 +356,120 @@ class SessionUploadWorker:
         - 其他异常（process_task 已置 failed 并重新抛出）→ ``_handle_failure``
           做重试 / DLQ 机械（failed 幂等；重试成功时 process_task 会再更新为 completed）。
         """
-        # 幂等前置跳过：已 completed / 已删除的文件不进入建索引计算。
-        # （process_task 内部亦有幂等检查，此处提前跳过省去信号量占用与下载开销。）
-        if await self._is_file_completed(task.file_id):
-            print(f"[SessionUploadWorker] 会话文件 {task.file_id} 已完成/删除，跳过")
-            logger.info(
-                "Session file %s already completed/removed, skipping (trace_id=%s)",
-                task.file_id, task.trace_id,
-            )
-            await self._queue.ack(message_id)
-            return
-
-        print(
-            f"[SessionUploadWorker] 📄 开始处理会话文件 {task.file_id} "
-            f"(retry={task.retry_count}, trace_id={task.trace_id})"
-        )
-        logger.info(
-            "Processing session file file_id=%s, session=%s, retry=%d, trace_id=%s",
-            task.file_id, task.session_id, task.retry_count, task.trace_id,
-        )
-
-        async with self.semaphore:
-            try:
-                await asyncio.wait_for(
-                    self._service.process_task(task),
-                    timeout=self._task_timeout,
-                )
-                # 处理成功，ACK 消息，重置熔断计数
-                await self._queue.ack(message_id)
-                self._consecutive_failures = 0
-                print(f"[SessionUploadWorker] ✅ 会话文件 {task.file_id} 处理完成")
-                logger.info(
-                    "Session upload task completed: file_id=%s (trace_id=%s)",
-                    task.file_id, task.trace_id,
-                )
-            except asyncio.TimeoutError:
-                error_msg = f"处理超时（超过 {int(self._task_timeout // 60)} 分钟）"
-                print(f"[SessionUploadWorker] ⏰ 会话文件 {task.file_id} {error_msg}")
-                logger.error(
-                    "Session upload task timeout for file_id=%s (trace_id=%s): %s",
-                    task.file_id, task.trace_id, error_msg,
-                )
-                # 超时：process_task 被取消未落终态，worker 补齐 failed + 事件，不重试。
-                await self._mark_failed(task, error_msg)
-                await self._queue.ack(message_id)
-                self._record_failure()
-            except asyncio.CancelledError:
-                # worker 停机/任务取消：不吞掉，向上传播以便 gather 收尾。
-                raise
-            except Exception as e:
+        try:
+            # 幂等前置跳过不占用并发 semaphore。
+            if await self._is_file_completed(task.file_id):
                 print(
-                    f"[SessionUploadWorker] ❌ 会话文件 {task.file_id} 处理失败: "
-                    f"{type(e).__name__}: {e}"
+                    f"[SessionUploadWorker] 会话文件 {task.file_id} 已完成/删除，跳过"
                 )
+                logger.info(
+                    "Session file %s already completed/removed, skipping "
+                    "(trace_id=%s)",
+                    task.file_id,
+                    task.trace_id,
+                )
+                await self._queue.ack(message_id, lease=lease)
+                return
+
+            print(
+                f"[SessionUploadWorker] 📄 开始处理会话文件 {task.file_id} "
+                f"(retry={task.retry_count}, trace_id={task.trace_id})"
+            )
+            logger.info(
+                "Processing session file file_id=%s, session=%s, retry=%d, "
+                "trace_id=%s",
+                task.file_id,
+                task.session_id,
+                task.retry_count,
+                task.trace_id,
+            )
+
+            async with self.semaphore:
+                renewal = asyncio.create_task(
+                    self._renew_lease_loop(lease)
+                )
+                try:
+                    try:
+                        await asyncio.wait_for(
+                            self._service.process_task(task),
+                            timeout=self._task_timeout,
+                        )
+                        await self._queue.ack(message_id, lease=lease)
+                        self._consecutive_failures = 0
+                        print(
+                            f"[SessionUploadWorker] ✅ 会话文件 {task.file_id} 处理完成"
+                        )
+                        logger.info(
+                            "Session upload task completed: file_id=%s "
+                            "(trace_id=%s)",
+                            task.file_id,
+                            task.trace_id,
+                        )
+                    except asyncio.TimeoutError:
+                        error_msg = (
+                            f"处理超时（超过 {int(self._task_timeout // 60)} 分钟）"
+                        )
+                        print(
+                            f"[SessionUploadWorker] ⏰ 会话文件 {task.file_id} "
+                            f"{error_msg}"
+                        )
+                        logger.error(
+                            "Session upload task timeout for file_id=%s "
+                            "(trace_id=%s): %s",
+                            task.file_id,
+                            task.trace_id,
+                            error_msg,
+                        )
+                        await self._mark_failed(task, error_msg)
+                        await self._queue.ack(message_id, lease=lease)
+                        self._record_failure()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        print(
+                            f"[SessionUploadWorker] ❌ 会话文件 {task.file_id} "
+                            f"处理失败: {type(exc).__name__}: {exc}"
+                        )
+                        logger.error(
+                            "Session upload task failed: file_id=%s, error=%s "
+                            "(trace_id=%s)",
+                            task.file_id,
+                            exc,
+                            task.trace_id,
+                        )
+                        self._record_failure()
+                        await self._handle_failure(
+                            message_id, task, exc, lease=lease
+                        )
+                finally:
+                    renewal.cancel()
+                    await asyncio.gather(renewal, return_exceptions=True)
+        finally:
+            await self._queue.release(lease)
+            if await self._queue.has_work(task.session_id):
+                await self._queue.mark_pending(task.session_id)
+            else:
+                await self._queue.remove_ready_if_drained(task.session_id)
+
+    async def _renew_lease_loop(self, lease: FairLease) -> None:
+        while True:
+            await asyncio.sleep(lease.scheduler.lease_renew_seconds)
+            if not await lease.scheduler.renew(lease):
                 logger.error(
-                    "Session upload task failed: file_id=%s, error=%s (trace_id=%s)",
-                    task.file_id, e, task.trace_id,
+                    "Session upload lease expired during processing "
+                    "session=%s token=%s",
+                    lease.entity_id,
+                    lease.token,
                 )
-                self._record_failure()
-                await self._handle_failure(message_id, task, e)
+                return
 
     async def _handle_failure(
-        self, message_id: str, task: "SessionUploadTask", error: Exception
+        self,
+        message_id: str,
+        task: "SessionUploadTask",
+        error: Exception,
+        *,
+        lease: FairLease,
     ) -> None:
         """失败处理。
 
@@ -408,7 +489,9 @@ class SessionUploadWorker:
                 "%s (trace_id=%s)",
                 task.file_id, error_str, task.trace_id,
             )
-            await self._queue.move_to_dlq(message_id, task, error_str)
+            await self._queue.move_to_dlq(
+                message_id, task, error_str, lease=lease
+            )
             return
 
         # 检查重试次数
@@ -425,7 +508,7 @@ class SessionUploadWorker:
                 task.file_id, next_retry, self._max_retries,
                 delay, error_str, task.trace_id,
             )
-            await self._queue.ack(message_id)
+            await self._queue.ack(message_id, lease=lease)
             await asyncio.sleep(delay)
             retry_task = self._build_retry_task(task, next_retry)
             await self._queue.enqueue(retry_task)
@@ -442,7 +525,9 @@ class SessionUploadWorker:
             await self._mark_failed(
                 task, f"重试 {self._max_retries} 次后失败: {error_str}"
             )
-            await self._queue.move_to_dlq(message_id, task, error_str)
+            await self._queue.move_to_dlq(
+                message_id, task, error_str, lease=lease
+            )
 
     @staticmethod
     def _build_retry_task(

@@ -1,4 +1,4 @@
-.PHONY: install install-backend install-frontend install-graph dev dev-backend dev-worker dev-frontend \
+.PHONY: install install-backend install-frontend install-graph dev dev-backend dev-worker dev-session-worker dev-frontend \
 	infra infra-graph infra-down milvus-init milvus-describe milvus-reset milvus-prune-dims \
 	purge-dry-run purge-data purge-keep-objects reindex-dry-run reindex-all \
 	test clean build build-app build-graph build-app-graph
@@ -42,9 +42,9 @@ infra-graph:
 	docker compose --profile infra --profile graph up -d
 	@echo "Neo4j: localhost:7687（Bolt） | localhost:7474（浏览器管理台）"
 
-# 同时启动后端 + Worker + 前端
+# 同时启动后端 + 文档 Worker + 会话附件 Worker + 前端
 dev:
-	@make -j3 dev-backend dev-worker dev-frontend
+	@make -j4 dev-backend dev-worker dev-session-worker dev-frontend
 
 dev-backend:
 	@echo "后端 http://localhost:8000"
@@ -53,6 +53,10 @@ dev-backend:
 dev-worker:
 	@echo "Pipeline Worker"
 	cd backend && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python -B -m app.worker_main
+
+dev-session-worker:
+	@echo "Session Upload Worker"
+	cd backend && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python -B -m app.session_upload.worker_main
 
 dev-frontend:
 	@echo "前端 http://localhost:3000"

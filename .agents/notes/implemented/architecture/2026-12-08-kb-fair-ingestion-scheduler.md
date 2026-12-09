@@ -109,6 +109,9 @@ oldest wait time, migration counts, lease renewal failures, and legacy key
 retention. Deleting a KB removes its fair-queue Stream, registry entry, ready
 membership, inflight set, and generation key.
 
+The scheduler was later generalized for interactive session uploads in
+[session-upload-fair-queue](2026-12-09-session-upload-fair-queue.md).
+
 ## Testing
 
 Migration regression uses fakeredis to cover:
@@ -127,7 +130,7 @@ queue construction, and the 130-document regression where a later KB starts
 before the large KB completes.
 
 The focused queue, scheduler, worker, migration, session-upload, and graph
-regression set passed 95 tests. The complete backend suite passed 918 tests
+regression set passed 97 tests. The complete backend suite passed 922 tests
 with the three pre-existing `client` fixture setup errors in
 `test_kb_list_count_filter.py`.
 

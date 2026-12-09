@@ -200,40 +200,47 @@ async def main():
         "capability_config": _handle_capability_config,
     })
 
-    # 会话文件异步上传 worker（REQ-2 / REQ-4 / REQ-9）：与文档入库快/慢道队列物理隔离，
-    # 消费独立 stream ``session_upload:tasks``，后台建索引并 publish 状态事件。
-    # 与文档 worker 一样在独立事件循环任务中运行，互不阻塞。
+    # 会话上传默认运行在独立进程 app.session_upload.worker_main。保留同进程开关，
+    # 仅用于单进程开发或受控回滚。
     session_worker = None
     session_worker_task = None
 
-    from app.session_upload.events import init_session_upload_event_bus
-    from app.session_upload.queue import SessionUploadQueue, set_session_upload_queue
-    from app.session_upload.service import get_session_upload_service
-    from app.session_upload.worker import SessionUploadWorker
-
-    session_upload_queue = await SessionUploadQueue.create(settings.redis_url)
-    if session_upload_queue is None:
-        # Redis 前面已校验可用（task_queue is None → sys.exit(1)），理论上不会到这；
-        # 仍防御式跳过，避免 worker 进程因会话上传队列缺失而无法启动。
-        print("[Worker] ⚠️ 会话上传队列不可用（Redis），跳过会话上传 worker")
-        logger.warning("SessionUploadQueue unavailable, skipping session upload worker")
-    else:
-        # 注入进程内单例，使 SessionUploadService 惰性解析到同一队列实例。
-        set_session_upload_queue(session_upload_queue)
-        # worker 进程只 publish 事件（不订阅、不持有 EventHub）→ local_hub=None。
-        # Redis 可用则跨进程广播；不可用则 publish 退化为记 WARNING 的 no-op。
-        await init_session_upload_event_bus(local_hub=None)
-        # 服务单例的 queue/event_bus 属性此时解析到上面刚注入的进程单例，
-        # process_task 的 publish 走 worker 侧事件总线。
-        session_service = get_session_upload_service()
-        # 并发/重试/超时等配置由 worker 内部防御式 getattr 读取（任务 9.1 补齐配置字段）。
-        session_worker = SessionUploadWorker(
-            queue=session_upload_queue,
-            service=session_service,
-            db_session_factory=async_session,
+    if settings.session_upload_embedded_worker_enabled:
+        from app.session_upload.events import init_session_upload_event_bus
+        from app.session_upload.queue import (
+            SessionUploadQueue,
+            set_session_upload_queue,
         )
-        session_worker_task = asyncio.create_task(session_worker.start())
-        print("[Worker] 📤 会话文件异步上传 worker 已启动")
+        from app.session_upload.service import get_session_upload_service
+        from app.session_upload.worker import SessionUploadWorker
+
+        session_upload_queue = await SessionUploadQueue.create(
+            settings.redis_url,
+            target_parallelism=settings.session_upload_target_parallelism,
+            max_session_inflight=settings.session_upload_session_max_inflight,
+            max_tenant_inflight=settings.session_upload_tenant_max_inflight,
+            lease_ttl_seconds=settings.session_upload_lease_ttl_seconds,
+            lease_renew_seconds=settings.session_upload_lease_renew_seconds,
+        )
+        if session_upload_queue is None:
+            print("[Worker] ⚠️ 会话上传队列不可用（Redis），跳过会话上传 worker")
+            logger.warning(
+                "SessionUploadQueue unavailable, skipping session upload worker"
+            )
+        else:
+            set_session_upload_queue(session_upload_queue)
+            await init_session_upload_event_bus(local_hub=None)
+            session_service = get_session_upload_service()
+            session_worker = SessionUploadWorker(
+                queue=session_upload_queue,
+                service=session_service,
+                db_session_factory=async_session,
+                max_concurrent=settings.session_upload_max_concurrent,
+            )
+            session_worker_task = asyncio.create_task(session_worker.start())
+            print("[Worker] 📤 会话文件异步上传 worker 已启动（embedded mode）")
+    else:
+        print("[Worker] 会话文件由独立 session-upload-worker 进程处理")
 
     summary_worker = None
     summary_worker_task = None

@@ -292,7 +292,11 @@ async def _purge_redis() -> None:
         for key in _REDIS_STREAM_KEYS:
             deleted += await client.delete(key)
         fair_deleted = 0
-        for pattern in ("pipeline:fair:*", "pipeline:dlq*"):
+        for pattern in (
+            "pipeline:fair:*",
+            "pipeline:dlq*",
+            "session_upload:fair:*",
+        ):
             async for key in client.scan_iter(match=pattern, count=500):
                 fair_deleted += await client.delete(key)
         deleted += fair_deleted

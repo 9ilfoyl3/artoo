@@ -33,6 +33,7 @@ class ErrorCodeEnum(str, Enum):
     VALIDATION_ERROR = "validation_error"
     BAD_REQUEST = "bad_request"
     FILE_TOO_LARGE = "file_too_large"
+    SESSION_UPLOAD_QUEUE_FULL = "session_upload_queue_full"
     EMPTY_DOCUMENT_CONTENT = "empty_document_content"
 
 
@@ -131,6 +132,14 @@ class FileTooLargeError(AppError):
         """据生效字节上限构造异常，文案带上允许的 MB 上限（Req 3.2）。"""
         limit_mb = limit_bytes // (1024 * 1024)
         return cls(f"上传文件超过允许的大小上限（最大 {limit_mb}MB）")
+
+
+class SessionUploadQueueFullError(AppError):
+    """A single chat session already has too many queued attachments."""
+
+    code = ErrorCodeEnum.SESSION_UPLOAD_QUEUE_FULL
+    http_status = 429
+    default_detail = "当前会话排队中的附件过多，请等待处理完成后再上传"
 
 
 class EmptyDocumentContentError(AppError):

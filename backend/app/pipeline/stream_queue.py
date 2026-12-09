@@ -63,8 +63,8 @@ class QueueStats(BaseModel):
     pending_count: int = 0       # 未 ACK 的消息数
     active_workers: int = 0      # 活跃 consumer 数
     dlq_length: int = 0          # 死信队列长度
-    ready_kbs: int = 0           # 公平调度 ready KB 数
-    active_leases: int = 0       # 当前 KB 在途租约数
+    ready_kbs: int = 0           # 公平调度 ready 实体数（字段名为兼容保留）
+    active_leases: int = 0       # 当前实体在途租约数
     oldest_wait_ms: int = 0      # 兼容字段；公平调度当前用序号排序，恒为 0
 
 

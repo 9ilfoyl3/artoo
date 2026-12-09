@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/architecture/2026-12-09-session-upload-fair-queue.md .agents/notes/implemented/architecture/2026-12-09-session-upload-fair-queue.zh.md
+2026-12-09-session-upload-fair-queue.md: 65fae4dcff99c257eb46b4ff0ad2e29ec912091b
+2026-12-09-session-upload-fair-queue.zh.md: 8f96159d8bad8c438e663060f074236874f07e6e

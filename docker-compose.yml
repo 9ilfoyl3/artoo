@@ -344,6 +344,44 @@ services:
     mem_limit: 6g
     restart: unless-stopped
 
+  session-upload-worker:
+    container_name: arag-session-upload-worker
+    image: artoo-backend:latest
+    build: ./backend
+    profiles: ["app"]
+    command: ["python", "-m", "app.session_upload.worker_main"]
+    env_file: .env
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/artoo
+      - MILVUS_HOST=milvus
+      - MILVUS_PORT=19530
+      - REDIS_URL=redis://redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_SECURE=false
+      - MINIO_BUCKET=aladdin-documents
+      - AUTO_MIGRATE_ON_STARTUP=false
+    volumes:
+      - upload_data:/app/data
+      - ./logs:/app/logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    logging: *default-logging
+    # 会话附件通常是交互式小文件，但要独立于文档大文件解析峰值。
+    mem_limit: 3g
+    restart: unless-stopped
+
   frontend:
     container_name: arag-frontend
     image: artoo-frontend:latest

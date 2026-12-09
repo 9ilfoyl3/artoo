@@ -2,5 +2,5 @@
 # last confirmed-consistent state. Both languages carry equal authority; after
 # editing either side, bring the other along and re-record both hashes with:
 #   git hash-object .agents/notes/implemented/architecture/2026-12-08-kb-fair-ingestion-scheduler.md .agents/notes/implemented/architecture/2026-12-08-kb-fair-ingestion-scheduler.zh.md
-2026-12-08-kb-fair-ingestion-scheduler.md: d17ebf688c576af3b6abfbf1a4195c90c594c9bc
-2026-12-08-kb-fair-ingestion-scheduler.zh.md: df952464df1a2d51a661096139703b882bb6675c
+2026-12-08-kb-fair-ingestion-scheduler.md: dc23c2220926b5f7669e963b4a7cba4b1fbf1ac8
+2026-12-08-kb-fair-ingestion-scheduler.zh.md: e834485aeeb936a53589d8b7fee0648f00505fe1

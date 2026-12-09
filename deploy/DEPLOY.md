@@ -53,7 +53,7 @@ bash install.sh
 2. **检查配置** — 首次运行从 `.env.example` 生成 `.env`，并校验必填项
 3. **兼容处理** — 自动适配 Compose V1/V2，处理网络冲突
 4. **启动中间件** — 启动 etcd/minio/milvus/postgres/redis，等待全部 healthy（最多 150 秒）
-5. **启动应用** — 启动 backend/worker/frontend
+5. **启动应用** — 启动 backend/worker/session-upload-worker/frontend
 
 部署完成后脚本会打印访问地址：
 
@@ -115,7 +115,10 @@ bash install.sh  # 重新执行部署
 
 ### 性能调优（按硬件调整，不配用默认值）
 
-关键项：`PIPELINE_MAX_CONCURRENT`（文档并发，GPU 推 3 / CPU 推 1-2）、`PIPELINE_EMBED_CONCURRENCY`（Embedding 并发，远程服务报 429 时调小）。其余见 `.env.example` 注释。
+关键项：`PIPELINE_MAX_CONCURRENT`（文档并发，GPU 推 3 / CPU 推 1-2）、`PIPELINE_EMBED_CONCURRENCY`（批处理 Embedding 并发）、`SESSION_UPLOAD_EMBED_CONCURRENCY`（交互附件 Embedding 预留并发）。两者之和不应超过模型服务可承受总并发，远程服务报 429 时优先降低批处理并发。会话附件默认由独立 `session-upload-worker` 进程消费，`SESSION_UPLOAD_SESSION_MAX_INFLIGHT=1` 防止单会话批量上传阻塞其他会话。
+
+会话附件公平队列的布局、指标、升级迁移和回滚步骤见
+[`docs/session-upload-fair-queue.md`](../docs/session-upload-fair-queue.md)。
 
 ---
 
@@ -133,13 +136,14 @@ bash install.sh  # 重新执行部署
 | `bash install.sh down` | 停止并删除容器（**数据卷保留**） |
 | `bash install.sh down-all` | 停止并删除容器 + 数据卷（⚠️ **清除所有数据**，需二次确认） |
 
-可用服务名：`migrate` / `backend` / `worker` / `frontend` / `postgres` / `milvus` / `redis` / `etcd` / `minio` / `neo4j`
+可用服务名：`migrate` / `backend` / `worker` / `session-upload-worker` / `frontend` / `postgres` / `milvus` / `redis` / `etcd` / `minio` / `neo4j`
 
 示例：
 
 ```bash
 bash install.sh logs backend 200     # 看后端最近 200 条日志
 bash install.sh restart backend      # 先停 Worker、执行迁移、重启后端、再恢复 Worker
+bash install.sh restart session-upload-worker
 bash install.sh status               # 查看服务健康状态
 ```
 
@@ -164,7 +168,7 @@ bash install.sh update backend    # 只更新后端
 更新前会自动为当前 backend/frontend 打 `rollback-pre-update-<时间>` 标签，旧镜像默认保留用于回滚；磁盘空间紧张时显式执行
 `CLEAN_OLD_IMAGES=1 bash install.sh update` 才会清理被顶替的镜像。
 
-> 更新只动 `migrate/backend/worker/frontend`（`migrate` 复用 backend 镜像），不重建中间件，无数据丢失风险。
+> 更新只动 `migrate/backend/worker/session-upload-worker/frontend`（`migrate` 复用 backend 镜像），不重建中间件，无数据丢失风险。
 
 ---
 
@@ -242,7 +246,7 @@ NEO4J_PASSWORD=<自定义强密码>
 ```bash
 docker compose -f docker-compose.yml up -d etcd minio milvus postgres redis   # 起中间件，等 healthy
 docker compose -f docker-compose.yml up -d migrate                            # 一次性迁移，必须成功退出
-docker compose -f docker-compose.yml up -d backend worker frontend            # 起应用
+docker compose -f docker-compose.yml up -d backend worker session-upload-worker frontend
 ```
 
 > 生产脚本按显式服务名启动（不依赖 profiles），以兼容 Compose V1/V2。
