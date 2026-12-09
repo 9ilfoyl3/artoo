@@ -4,9 +4,9 @@
 :class:`GraphTaskMessage`（design.md 4.4）。一个文档按抽取粒度（默认 parent chunk）
 拆成 N 个子任务，每个子任务对应一条 ``GraphTaskMessage``。
 
-序列化范式对齐 ``TaskMessage``：``TaskQueue.enqueue`` 内部用 ``dataclasses.asdict`` 把
+序列化范式对齐 ``TaskMessage``：队列 codec 用 ``dataclasses.asdict`` 把
 消息转 dict 再 ``json.dumps`` 写入 Redis Stream 的 ``data`` 字段。GraphTaskMessage 是
-dataclass，故可直接被 ``TaskQueue.enqueue`` 入队；消费侧（抽取 worker，task 4.2）用
+dataclass，故可直接被 graph queue 入队；消费侧（抽取 worker，task 4.2）用
 :meth:`GraphTaskMessage.from_dict` 从 ``json.loads(data)`` 还原，保证编/解码一致。
 """
 
@@ -29,8 +29,8 @@ class GraphTaskMessage:
         attempt: 入队时的 ``Document.graph_attempt`` 快照；重解析自增后旧任务据此失效。
         tenant_id: 租户 id（写图时盖章；可为 None 表无租户）。
         retry_count: 应用层重试计数（worker 失败重投时累加）。
-        created_at: 入队时间戳（``TaskQueue.enqueue`` 自动填充）。
-        trace_id: 链路追踪 id（``TaskQueue.enqueue`` 自动填充）。
+        created_at: 入队时间戳（GraphMessageCodec 自动填充）。
+        trace_id: 链路追踪 id（GraphMessageCodec 自动填充）。
     """
 
     job_id: str
@@ -45,7 +45,7 @@ class GraphTaskMessage:
     trace_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        """序列化为可 JSON 编码的 dict（与 ``TaskQueue.enqueue`` 的 ``asdict`` 等价）。"""
+        """序列化为可 JSON 编码的 dict（与队列 codec 的 ``asdict`` 等价）。"""
         return asdict(self)
 
     @classmethod
@@ -53,7 +53,7 @@ class GraphTaskMessage:
         """从 ``json.loads(data)`` 还原消息，逐字段兜底缺失/类型，保证不因脏消息崩溃。
 
         Args:
-            data: ``TaskQueue`` 写入的 ``data`` 字段经 ``json.loads`` 后的 dict。
+            data: 队列写入的 ``data`` 字段经 ``json.loads`` 后的 dict。
 
         Returns:
             还原后的 :class:`GraphTaskMessage`。

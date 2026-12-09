@@ -179,22 +179,34 @@ async def _init_task_queue(app: FastAPI) -> None:
     PIPELINE_SLOW_LANE_MIN_MB 阈值路由到慢道，避免占满快道导致小文件排队。
     """
     settings = get_settings()
-    task_queue = await TaskQueue.create(settings.redis_url)
+    task_queue = await TaskQueue.create(
+        settings.redis_url,
+        lane="fast",
+        target_parallelism=settings.pipeline_fair_target_parallelism,
+        max_kb_inflight=settings.pipeline_kb_max_inflight,
+        lease_ttl_seconds=settings.pipeline_fair_lease_ttl_seconds,
+        lease_renew_seconds=settings.pipeline_fair_lease_renew_seconds,
+    )
     app.state.task_queue = task_queue
 
     slow_queue = None
     if task_queue is not None:
         slow_queue = await TaskQueue.create(
             settings.redis_url,
-            stream_key="pipeline:tasks:slow",
+            stream_key="pipeline:fair",
             dlq_key="pipeline:dlq",
             group_name="pipeline-workers",
+            lane="slow",
+            target_parallelism=settings.pipeline_slow_max_concurrent,
+            max_kb_inflight=settings.pipeline_slow_max_concurrent,
+            lease_ttl_seconds=settings.pipeline_fair_lease_ttl_seconds,
+            lease_renew_seconds=settings.pipeline_fair_lease_renew_seconds,
         )
     app.state.slow_task_queue = slow_queue
 
     if task_queue is not None:
-        print("[API] TaskQueue 已连接 Redis（快道+慢道），文档任务将入队由独立 Worker 处理")
-        logger.info("TaskQueue connected to Redis (fast + slow lanes)")
+        print("[API] Fair TaskQueue 已连接 Redis（快道+慢道），文档任务按 KB 公平入队")
+        logger.info("Fair TaskQueue connected to Redis (fast + slow lanes)")
     else:
         print("[API] ⚠️ Redis 不可用，文档上传后将使用降级模式处理")
         logger.warning("Redis unavailable, using fallback mode")

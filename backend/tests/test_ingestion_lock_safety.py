@@ -9,6 +9,7 @@ import os
 os.environ.setdefault("JWT_SECRET", "unit-test-jwt-secret-please-use-32bytes-min")
 
 from app.pipeline.queue import TaskMessage
+from app.pipeline.fair_scheduler import FairLease
 from app.pipeline.worker import PipelineWorker
 from app.storage.database import (
     _idempotent_migration_sql,
@@ -21,8 +22,41 @@ class _Queue:
     def __init__(self) -> None:
         self.acked: list[str] = []
 
-    async def ack(self, message_id: str) -> None:
+    async def ack(self, message_id: str, *, lease: FairLease) -> None:
         self.acked.append(message_id)
+
+    async def release(self, lease: FairLease) -> None:
+        pass
+
+    async def discard_release(self, lease: FairLease) -> None:
+        pass
+
+    async def generation(self, kb_id: str) -> int:
+        return 1
+
+    async def mark_empty_if_unchanged(
+        self,
+        kb_id: str,
+        observed_generation: int | None = None,
+        *,
+        pending_count: int = 0,
+    ) -> bool:
+        return True
+
+    async def has_pending(self, kb_id: str) -> bool:
+        return False
+
+    async def has_work(self, kb_id: str) -> bool:
+        return False
+
+    async def pending_count(self, kb_id: str) -> int:
+        return 0
+
+    async def remove_ready_if_drained(self, kb_id: str) -> bool:
+        return True
+
+    async def mark_pending(self, kb_id: str) -> None:
+        pass
 
 
 class _Pipeline:
@@ -48,6 +82,15 @@ def _message() -> TaskMessage:
     )
 
 
+def _lease(queue: _Queue) -> FairLease:
+    return FairLease(
+        lane="fast",
+        kb_id="kb-1",
+        token="lease-1",
+        scheduler=queue,  # type: ignore[arg-type]
+    )
+
+
 def test_worker_checks_document_status_only_after_processing_slot() -> None:
     async def run() -> list[str]:
         timeline: list[str] = []
@@ -67,7 +110,11 @@ def test_worker_checks_document_status_only_after_processing_slot() -> None:
         worker._resolve_file = _resolved_file  # type: ignore[method-assign]
 
         await worker.semaphore.acquire()
-        task = asyncio.create_task(worker._process_task("1-0", _message(), queue=queue))
+        task = asyncio.create_task(
+            worker._process_task(
+                "1-0", _message(), queue=queue, lease=_lease(queue)
+            )
+        )
         await asyncio.sleep(0.05)
         assert timeline == []
         assert not task.done()

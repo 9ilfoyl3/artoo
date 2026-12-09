@@ -293,15 +293,27 @@ async def _enqueue(tasks: list[DocTask]) -> int:
     避免大文件占满快道让小文件排队。
     """
     s = get_settings()
-    fast = await TaskQueue.create(s.redis_url)
+    fast = await TaskQueue.create(
+        s.redis_url,
+        lane="fast",
+        target_parallelism=s.pipeline_fair_target_parallelism,
+        max_kb_inflight=s.pipeline_kb_max_inflight,
+        lease_ttl_seconds=s.pipeline_fair_lease_ttl_seconds,
+        lease_renew_seconds=s.pipeline_fair_lease_renew_seconds,
+    )
     if fast is None:
         logger.error("Redis 不可用，无法入队。请先确认 Redis 正常再重跑本脚本。")
         return 0
     slow = await TaskQueue.create(
         s.redis_url,
-        stream_key="pipeline:tasks:slow",
-        dlq_key="pipeline:dlq:slow",
+        stream_key="pipeline:fair",
+        dlq_key="pipeline:dlq",
         group_name="pipeline-workers",
+        lane="slow",
+        target_parallelism=s.pipeline_slow_max_concurrent,
+        max_kb_inflight=s.pipeline_slow_max_concurrent,
+        lease_ttl_seconds=s.pipeline_fair_lease_ttl_seconds,
+        lease_renew_seconds=s.pipeline_fair_lease_renew_seconds,
     )
     threshold = s.pipeline_slow_lane_min_mb * 1024 * 1024
 

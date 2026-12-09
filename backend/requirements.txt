@@ -66,4 +66,4 @@ pytest>=8.3.3
 pytest-asyncio>=0.24.0
 nest-asyncio>=1.6.0
 hypothesis>=6.112.1
-fakeredis>=2.35.1    # Redis Stream 队列测试替身（TaskQueue / 会话上传队列 fakeredis 回归基线）
+fakeredis[lua]>=2.35.1    # Redis Stream/Lua 队列测试替身（公平调度器 fakeredis 回归基线）

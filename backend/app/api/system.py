@@ -575,23 +575,37 @@ async def get_queue_stats(
 ):
     """获取任务队列统计信息
 
-    返回当前队列深度、pending 任务数、活跃 Worker 数、DLQ 任务数。
+    返回当前队列深度、pending 任务数、活跃 Worker 数、DLQ 任务数，
+    以及公平调度 ready KB / 在途 lease 数。
     Redis 不可用时返回全零值。
     """
     task_queue = getattr(request.app.state, "task_queue", None)
     if task_queue is None:
         return QueueStats()
-    stats = await task_queue.get_stats()
+    try:
+        stats = await task_queue.get_stats()
+    except Exception as exc:  # noqa: BLE001 - status endpoint is read-only
+        logger.warning("Queue stats unavailable: %s", exc)
+        return QueueStats()
 
     # 叠加慢道统计（大文件队列），让前端看到完整的队列深度
     slow_queue = getattr(request.app.state, "slow_task_queue", None)
+    slow = None
     if slow_queue is not None:
-        slow = await slow_queue.get_stats()
+        try:
+            slow = await slow_queue.get_stats()
+        except Exception as exc:  # noqa: BLE001 - keep fast-lane stats
+            logger.warning("Slow queue stats unavailable: %s", exc)
+            slow = None
+    if slow is not None:
         stats = QueueStats(
             stream_length=stats.stream_length + slow.stream_length,
             pending_count=stats.pending_count + slow.pending_count,
             active_workers=max(stats.active_workers, slow.active_workers),
             dlq_length=stats.dlq_length,  # 快慢道共用同一 DLQ，避免重复计数
+            ready_kbs=stats.ready_kbs + slow.ready_kbs,
+            active_leases=stats.active_leases + slow.active_leases,
+            oldest_wait_ms=max(stats.oldest_wait_ms, slow.oldest_wait_ms),
         )
     return stats
 

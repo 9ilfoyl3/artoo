@@ -43,7 +43,7 @@ from app.schema.db import Chunk, Document, GraphExtractJob, KnowledgeBase
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from app.pipeline.queue import TaskQueue
+    from app.pipeline.graph.trigger import GraphTaskQueue
     from app.storage.graph_store import GraphStore
     from app.storage.milvus_event_store import MilvusEventStore
 
@@ -64,7 +64,7 @@ class GraphExtractWorker:
 
     def __init__(
         self,
-        queue: "TaskQueue",
+        queue: "GraphTaskQueue",
         store: "GraphStore | None",
         db_session_factory: "async_sessionmaker[AsyncSession]",
         *,

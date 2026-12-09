@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/architecture/2026-12-08-kb-fair-ingestion-scheduler.md .agents/notes/implemented/architecture/2026-12-08-kb-fair-ingestion-scheduler.zh.md
+2026-12-08-kb-fair-ingestion-scheduler.md: d17ebf688c576af3b6abfbf1a4195c90c594c9bc
+2026-12-08-kb-fair-ingestion-scheduler.zh.md: df952464df1a2d51a661096139703b882bb6675c

@@ -291,6 +291,11 @@ async def _purge_redis() -> None:
         deleted = 0
         for key in _REDIS_STREAM_KEYS:
             deleted += await client.delete(key)
+        fair_deleted = 0
+        for pattern in ("pipeline:fair:*", "pipeline:dlq*"):
+            async for key in client.scan_iter(match=pattern, count=500):
+                fair_deleted += await client.delete(key)
+        deleted += fair_deleted
         logger.info("Redis 队列已清理，删除 %d 个 key", deleted)
 
         cache_deleted = 0

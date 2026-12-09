@@ -13,9 +13,11 @@ slot" 一致）。
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 import uuid
+from dataclasses import asdict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -23,35 +25,33 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import get_settings
 from app.pipeline.graph.config import read_graph_config
 from app.pipeline.graph.messages import GraphTaskMessage
-from app.pipeline.queue import TaskQueue
+from app.pipeline.stream_queue import RedisStreamQueue
 from app.schema.db import Chunk, Document, GraphExtractJob, KnowledgeBase
 
 logger = logging.getLogger(__name__)
 
-# 慢道队列标识（design.md 4.4）：独立 stream / DLQ / consumer group，复用 TaskQueue 全部能力。
+# 慢道队列标识（design.md 4.4）：独立 stream / DLQ / consumer group。
 GRAPH_STREAM_KEY = "pipeline:graph"
 GRAPH_DLQ_KEY = "pipeline:graph:dlq"
 GRAPH_GROUP_NAME = "graph-workers"
 
 
-class GraphTaskQueue(TaskQueue):
-    """``pipeline:graph`` 慢道队列：复用 :class:`TaskQueue` 全部能力（DLQ / XAUTOCLAIM
-    孤儿回收 / 毒消息 / 统计），仅覆写 :meth:`_parse_message` 把 Redis Stream 消息还原为
-    :class:`GraphTaskMessage`（而非主链路的 ``TaskMessage``，二者字段不同）。
+class GraphMessageCodec:
+    """Serialize graph task payloads into the generic Stream envelope."""
 
-    入队侧（trigger）用 ``asdict`` 序列化任意 dataclass，故基类 ``enqueue`` / ``move_to_dlq``
-    对 ``GraphTaskMessage`` 同样适用，无需覆写。消费侧（worker，task 4.2）的 ``consume`` /
-    ``claim_pending`` 经本覆写产出 ``GraphTaskMessage``。
-    """
+    def encode(self, task: GraphTaskMessage) -> dict[str, str]:
+        if not task.created_at:
+            task.created_at = time.time()
+        if not task.trace_id:
+            task.trace_id = str(uuid.uuid4())
+        return {"data": json.dumps(asdict(task))}
 
-    def _parse_message(self, msg_id, fields):  # type: ignore[override]
+    def decode(self, msg_id, fields):
         """把 Redis Stream 消息解析为 ``(message_id, GraphTaskMessage)``。
 
         缺少必需字段（job_id/kb_id/doc_id/chunk_id）或反序列化失败时返回 None，
-        由基类 ``consume`` / ``claim_pending`` 据此 ACK 丢弃脏消息（避免阻塞队列）。
+        由 ``RedisStreamQueue`` 据此 ACK 丢弃脏消息。
         """
-        import json
-
         try:
             mid = msg_id.decode() if isinstance(msg_id, bytes) else str(msg_id)
             raw_data = fields.get(b"data") or fields.get("data")
@@ -66,10 +66,32 @@ class GraphTaskQueue(TaskQueue):
             return None
 
 
-async def create_graph_queue(redis_url: str) -> TaskQueue | None:
+class GraphTaskQueue(RedisStreamQueue[GraphTaskMessage]):
+    """Independent durable Stream queue for graph extraction jobs."""
+
+    @classmethod
+    async def create(
+        cls,
+        redis_url: str,
+        codec: GraphMessageCodec,
+        stream_key: str,
+        dlq_key: str,
+        group_name: str,
+    ) -> "GraphTaskQueue | None":
+        queue = await super().create(
+            redis_url,
+            codec=codec,
+            stream_key=stream_key,
+            dlq_key=dlq_key,
+            group_name=group_name,
+        )
+        return queue  # type: ignore[return-value]
+
+
+async def create_graph_queue(redis_url: str) -> GraphTaskQueue | None:
     """创建 ``pipeline:graph`` 慢道 :class:`GraphTaskQueue`（design.md 4.4）。
 
-    复用 :meth:`TaskQueue.create` 的优雅降级范式：Redis 不可用时返回 None，调用方据此
+    复用 ``RedisStreamQueue.create`` 的优雅降级范式：Redis 不可用时返回 None，调用方据此
     跳过图谱触发（主链路零影响）。仅在全局 ``graph_enable`` 开启时才需创建——关闭时不
     创建以免增加未启用成本（Req 9.3）。
 
@@ -81,6 +103,7 @@ async def create_graph_queue(redis_url: str) -> TaskQueue | None:
     """
     return await GraphTaskQueue.create(
         redis_url,
+        codec=GraphMessageCodec(),
         stream_key=GRAPH_STREAM_KEY,
         dlq_key=GRAPH_DLQ_KEY,
         group_name=GRAPH_GROUP_NAME,
@@ -93,7 +116,7 @@ async def maybe_trigger_graph_extract(
     doc_id: str,
     tenant_id: str | None,
     db_session_factory: async_sessionmaker[AsyncSession],
-    graph_queue: TaskQueue | None,
+    graph_queue: GraphTaskQueue | None,
 ) -> None:
     """文档入库完成后触发图谱抽取（design.md 4.4）。
 

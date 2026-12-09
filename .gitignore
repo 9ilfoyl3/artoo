@@ -87,6 +87,10 @@ backend/tests/*
 !backend/tests/test_pipeline_empty_document.py
 !backend/tests/test_pipeline_text_safety.py
 !backend/tests/test_ingestion_lock_safety.py
+!backend/tests/test_fair_scheduler.py
+!backend/tests/test_fair_ingestion_behavior.py
+!backend/tests/test_migrate_fair_ingestion_queues.py
+!backend/tests/test_pipeline_queue.py
 !backend/tests/test_doc_loader.py
 !backend/tests/test_llm_stream_idle_watchdog.py
 
