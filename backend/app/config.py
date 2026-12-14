@@ -13,10 +13,11 @@ class Settings(BaseSettings):
     # 数据库
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/artoo"
     # 数据库连接池（每进程）。单进程连接上限 = pool_size + max_overflow。
-    # 部署须满足：上限 ×（backend 进程数 + worker 进程数）≤ Postgres max_connections
+    # 部署须满足：上限 ×（backend + 文档 worker + session worker 等全部数据库进程）
+    # ≤ Postgres max_connections
     # （中间件已设 200）。按服务器内存与并发上调，但别超过 PG 上限。
-    db_pool_size: int = 10
-    db_max_overflow: int = 20
+    db_pool_size: int = 8
+    db_max_overflow: int = 12
     # 从连接池获取连接的最长等待时间。锁等待期间应快速失败，避免请求无限堆积。
     db_pool_timeout_seconds: float = 10.0
     # 连接生命周期上限，避免长期运行后使用被中间网络设备回收的 stale connection。
@@ -212,6 +213,11 @@ class Settings(BaseSettings):
 
     # 前端配置（通过 /api/system/frontend-config 下发）
     upload_max_concurrent: int = 3  # 前端并发上传数
+    # 服务端上传准入：前端并发只是提示，后端按全局和租户两级限流。
+    upload_admission_max_concurrent: int = 24
+    upload_admission_per_tenant_max_concurrent: int = 6
+    upload_admission_wait_seconds: float = 30.0
+    upload_admission_lease_ttl_seconds: float = 3600.0
     upload_max_file_size_mb: int = 500  # 单文件最大 MB
 
     # ============================================================

@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI):
 
     # 初始化 TaskQueue（仅用于入队，Worker 在独立进程中运行）
     await _init_task_queue(app)
+    await _init_upload_admission(app)
 
     # Durable summary queue: API only needs the enqueue side; generation runs in
     # the worker process.
@@ -163,6 +164,7 @@ async def lifespan(app: FastAPI):
 
     # 关闭 TaskQueue 连接
     await _close_task_queue(app)
+    await _close_upload_admission(app)
 
     from app.summary.service import close_document_summary_queue
 
@@ -221,6 +223,25 @@ async def _close_task_queue(app: FastAPI) -> None:
                 await queue._redis.aclose()
             except Exception:
                 pass
+
+
+async def _init_upload_admission(app: FastAPI) -> None:
+    from app.api.upload_admission import UploadAdmissionGate
+
+    settings = get_settings()
+    app.state.upload_admission_gate = await UploadAdmissionGate.create(
+        settings.redis_url,
+        max_global=settings.upload_admission_max_concurrent,
+        max_tenant=settings.upload_admission_per_tenant_max_concurrent,
+        wait_seconds=settings.upload_admission_wait_seconds,
+        lease_ttl_seconds=settings.upload_admission_lease_ttl_seconds,
+    )
+
+
+async def _close_upload_admission(app: FastAPI) -> None:
+    gate = getattr(app.state, "upload_admission_gate", None)
+    if gate is not None:
+        await gate.close()
 
 
 async def _init_session_upload_infra(app: FastAPI) -> None:

@@ -122,8 +122,8 @@ services:
     container_name: arag-postgres
     image: postgres:16-alpine
     profiles: ["infra"]
-    # 抬高最大连接数：每个 backend/worker 进程一个连接池（pool 10 + overflow 20 = 上限 30）。
-    # BACKEND_WORKERS=2 + 1 worker ≈ 峰值 90 连接，默认 100 余量过窄，设 200 留足。
+    # 每个 backend/worker/session-worker 进程一个连接池。默认 pool 8 + overflow 12，
+    # 4 个进程最坏 80 连接；Postgres 200 连接仍为迁移、监控和运维保留充足余量。
     command:
       - "postgres"
       - "-c"

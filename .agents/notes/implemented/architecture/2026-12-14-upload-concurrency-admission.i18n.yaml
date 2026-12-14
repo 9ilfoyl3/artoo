@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state.
+2026-12-14-upload-concurrency-admission.md: aac8682a3308a29f204209bd5eb8a8c4edb137a3
+2026-12-14-upload-concurrency-admission.zh.md: d9565eac4cd4dbb5a375019fffe5cdcdbeb67792
