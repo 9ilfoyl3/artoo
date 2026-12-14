@@ -54,10 +54,6 @@ from app.api.errors import (
     MissingExternalUserIdError,
     UnauthenticatedError,
 )
-from app.api.upload_admission import (
-    UPLOAD_AUTH_GUARD,
-    upload_authenticated_admission_slot,
-)
 from app.api.validators import NameValidationError, validate_filename
 from app.auth.constants import HEADER_EXTERNAL_USER_ID, HEADER_TENANT_ID
 from app.auth.identity import IdentityContext
@@ -280,9 +276,8 @@ def _validate_extension(filename: str) -> str:
 async def upload_session_file(
     session_id: str,
     file: UploadFile = File(..., description="待上传文件（multipart/form-data）"),
-    identity: IdentityContext = Depends(UPLOAD_AUTH_GUARD),
+    identity: IdentityContext = Depends(require_authenticated()),
     db: AsyncSession = Depends(get_db_session),
-    _upload_slot: None = Depends(upload_authenticated_admission_slot),
 ) -> SessionFileResponse:
     """上传会话文件（秒回 + 后台异步建索引，REQ-1）。
 

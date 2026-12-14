@@ -15,10 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.api.deps import get_db_session, require_authenticated, require_member
 from app.api.errors import CrossTenantError, FileTooLargeError, PermissionDeniedError
-from app.api.upload_admission import (
-    UPLOAD_MEMBER_GUARD,
-    upload_member_admission_slot,
-)
 from app.api.validators import NameValidationError, validate_filename, validate_folder_name
 from app.auth.identity import IdentityContext
 from app.auth.kb_authz import GrantView, KbAccessEnum, kb_authorization_decision
@@ -522,9 +518,8 @@ async def upload_document(
     request: Request,
     file: UploadFile = File(...),
     folder_id: str | None = None,
-    identity: IdentityContext = Depends(UPLOAD_MEMBER_GUARD),
+    identity: IdentityContext = Depends(require_member()),
     db: AsyncSession = Depends(get_db_session),
-    _upload_slot: None = Depends(upload_member_admission_slot),
 ):
     """上传文档（multipart/form-data），支持指定文件夹"""
     # 先校验对该 KB 的写权限（跨租户404 / 无写权403）
@@ -661,9 +656,8 @@ async def import_document_from_url(
     kb_id: str,
     request: Request,
     body: UrlImportRequest,
-    identity: IdentityContext = Depends(UPLOAD_MEMBER_GUARD),
+    identity: IdentityContext = Depends(require_member()),
     db: AsyncSession = Depends(get_db_session),
-    _upload_slot: None = Depends(upload_member_admission_slot),
 ):
     """从网页链接抓取正文转存为知识库文档（移动端核心入口）。
 
@@ -1368,9 +1362,8 @@ async def upload_folder(
     files: list[UploadFile] = File(...),
     paths: Annotated[str, Form(...)] = "",
     parent_folder_id: Annotated[str | None, Form()] = None,
-    identity: IdentityContext = Depends(UPLOAD_MEMBER_GUARD),
+    identity: IdentityContext = Depends(require_member()),
     db: AsyncSession = Depends(get_db_session),
-    _upload_slot: None = Depends(upload_member_admission_slot),
 ):
     """批量上传文件夹
 

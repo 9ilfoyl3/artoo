@@ -213,11 +213,6 @@ class Settings(BaseSettings):
 
     # 前端配置（通过 /api/system/frontend-config 下发）
     upload_max_concurrent: int = 3  # 前端并发上传数
-    # 服务端上传准入：前端并发只是提示，后端按全局和租户两级限流。
-    upload_admission_max_concurrent: int = 24
-    upload_admission_per_tenant_max_concurrent: int = 6
-    upload_admission_wait_seconds: float = 30.0
-    upload_admission_lease_ttl_seconds: float = 3600.0
     upload_max_file_size_mb: int = 500  # 单文件最大 MB
 
     # ============================================================

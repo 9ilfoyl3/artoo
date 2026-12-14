@@ -90,7 +90,6 @@ async def test_session_upload_commits_auth_before_file_read(monkeypatch):
             file=_ObservingUpload(db, timeline),
             identity=_Identity(),
             db=db,
-            _upload_slot=None,
         )
 
     assert response.status == "queued"

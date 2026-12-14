@@ -33,7 +33,6 @@ class ErrorCodeEnum(str, Enum):
     VALIDATION_ERROR = "validation_error"
     BAD_REQUEST = "bad_request"
     FILE_TOO_LARGE = "file_too_large"
-    UPLOAD_ADMISSION_BUSY = "upload_admission_busy"
     SESSION_UPLOAD_QUEUE_FULL = "session_upload_queue_full"
     EMPTY_DOCUMENT_CONTENT = "empty_document_content"
 
@@ -133,14 +132,6 @@ class FileTooLargeError(AppError):
         """据生效字节上限构造异常，文案带上允许的 MB 上限（Req 3.2）。"""
         limit_mb = limit_bytes // (1024 * 1024)
         return cls(f"上传文件超过允许的大小上限（最大 {limit_mb}MB）")
-
-
-class UploadAdmissionBusyError(AppError):
-    """Upload admission stayed saturated past the configured wait budget."""
-
-    code = ErrorCodeEnum.UPLOAD_ADMISSION_BUSY
-    http_status = 429
-    default_detail = "当前上传请求过多，请稍后重试"
 
 
 class SessionUploadQueueFullError(AppError):
