@@ -66,7 +66,7 @@ I/O.
 Regression covers transaction release before session file reads and preserves
 existing session upload/enqueue behavior. The prior Redis admission tests and
 documentation were removed with the gate. The focused transaction and session
-upload regression set passed 19 tests. The complete backend suite passed 925
+upload regression set passed 18 tests. The complete backend suite passed 924
 tests with the three pre-existing `client` fixture setup errors.
 
 Real API validation submitted ten session attachments concurrently for one

@@ -196,7 +196,6 @@ class Settings(BaseSettings):
     session_upload_lease_ttl_seconds: float = 90.0
     session_upload_lease_renew_seconds: float = 30.0
     session_upload_poll_ms: int = 100
-    session_upload_max_pending_files_per_session: int = 20
     session_upload_embed_concurrency: int = 2
     session_upload_embed_per_task_concurrency: int = 1
     session_upload_max_retries: int = 3  # 单任务失败重试上限（超限进 DLQ）

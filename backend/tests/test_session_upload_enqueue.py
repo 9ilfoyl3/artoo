@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.api.errors import FileTooLargeError, SessionUploadQueueFullError
+from app.api.errors import FileTooLargeError
 from app.schema.db import Base, SessionFile
 from app.session_upload.limits import UploadLimits
 from app.session_upload.queue import (
@@ -250,51 +250,3 @@ async def test_enqueue_failure_cleans_up_db_row_and_minio(limits, fake_store):
     assert len(fake_store.removed) == 1
     # 未 publish 事件（入队失败早于 publish）
     assert bus.events == []
-
-
-async def test_pending_limit_rejects_before_minio(
-    limits, fake_store, monkeypatch
-):
-    session_factory = await _make_session_factory()
-    queue = FakeQueue()
-    svc = SessionUploadService(
-        db_session_factory=session_factory, queue=queue, event_bus=FakeEventBus()
-    )
-    monkeypatch.setattr(
-        "app.session_upload.service.get_settings",
-        lambda: type(
-            "S",
-            (),
-            {"session_upload_max_pending_files_per_session": 1},
-        )(),
-    )
-    async with session_factory() as session:
-        session.add(
-            SessionFile(
-                id="queued-1",
-                session_id="sess-1",
-                tenant_id="t-1",
-                owner_user_id="u-1",
-                filename="queued.txt",
-                file_type="txt",
-                file_size=1,
-                chunk_count=0,
-                status="queued",
-                progress=0,
-            )
-        )
-        await session.commit()
-
-    with pytest.raises(SessionUploadQueueFullError):
-        await svc.enqueue_upload(
-            session_id="sess-1",
-            tenant_id="t-1",
-            owner_user_id="u-1",
-            filename="next.txt",
-            content=b"data",
-            limits=limits,
-        )
-
-    assert queue.enqueued == []
-    assert fake_store.objects == {}
-    assert await _count_rows(session_factory) == 1

@@ -80,7 +80,6 @@ SESSION_UPLOAD_TENANT_MAX_INFLIGHT=4
 SESSION_UPLOAD_LEASE_TTL_SECONDS=90
 SESSION_UPLOAD_LEASE_RENEW_SECONDS=30
 SESSION_UPLOAD_POLL_MS=100
-SESSION_UPLOAD_MAX_PENDING_FILES_PER_SESSION=20
 SESSION_UPLOAD_EMBED_CONCURRENCY=2
 SESSION_UPLOAD_EMBED_PER_TASK_CONCURRENCY=1
 ```
@@ -92,7 +91,7 @@ SESSION_UPLOAD_EMBED_PER_TASK_CONCURRENCY=1
 - 模型服务总并发为 6：文档批处理 4，会话附件预留 2。
 - 单会话默认最多 1 个在途任务，保证其他会话至少能获得处理机会。
 - 单租户上限是上限而非固定预留；只有一个租户活跃时仍可使用全部交互槽位。
-- 单会话排队附件超过上限时 API 返回 `429 session_upload_queue_full`。
+- 上传接收不设置单会话排队数量上限；文件先持久化并入队，处理进度由队列和状态接口反馈。
 
 ## 5. 指标与排障
 
