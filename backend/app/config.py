@@ -16,8 +16,8 @@ class Settings(BaseSettings):
     # 部署须满足：上限 ×（backend + 文档 worker + session worker 等全部数据库进程）
     # ≤ Postgres max_connections
     # （中间件已设 200）。按服务器内存与并发上调，但别超过 PG 上限。
-    db_pool_size: int = 8
-    db_max_overflow: int = 12
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
     # 从连接池获取连接的最长等待时间。锁等待期间应快速失败，避免请求无限堆积。
     db_pool_timeout_seconds: float = 10.0
     # 连接生命周期上限，避免长期运行后使用被中间网络设备回收的 stale connection。

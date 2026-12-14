@@ -35,11 +35,13 @@ HTTP 请求跨文件读取、MinIO 和网页抓取长期占用数据库连接。
 PostgreSQL 默认每进程连接预算保持：
 
 ```dotenv
-DB_POOL_SIZE=8
-DB_MAX_OVERFLOW=12
+DB_POOL_SIZE=10
+DB_MAX_OVERFLOW=20
 ```
 
-完整数据库连接预算应按所有 API 和 Worker 进程统一计算。
+默认 PostgreSQL `max_connections=250`。完整数据库连接预算应按所有 API 和 Worker
+进程统一计算；默认 2 个 Backend worker、1 个文档 Worker 和 1 个 Session Worker
+最坏约 120 个应用连接，仍保留约 130 个连接给迁移、监控和运维。
 
 ## 验证
 

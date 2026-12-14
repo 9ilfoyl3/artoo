@@ -32,7 +32,10 @@ Heavy processing remains in durable document and session fair queues. The
 frontend continues to submit at most three ordinary multi-file uploads in
 parallel, but there is no additional server-side user-visible upload throttle.
 
-The safer per-process PostgreSQL budget remains `8+12` instead of `10+20`.
+The PostgreSQL budget is restored to `10+20` per process. Compose raises
+`max_connections` to 250 and gives PostgreSQL a 6 GB hard memory limit with a
+1.5 GB soft reservation, leaving roughly 130 connections of headroom for the
+default one API-container, two-worker deployment.
 
 ## Alternatives considered
 

@@ -22,7 +22,7 @@ Status: implemented
 
 重处理继续交给持久文档队列和会话公平队列。前端普通多文件上传仍最多并行 3 个请求，但服务端不再增加用户可见的上传限流。
 
-PostgreSQL 每进程连接预算继续使用更安全的 `8+12`，而不是 `10+20`。
+PostgreSQL 每进程连接预算恢复为 `10+20`。Compose 将 `max_connections` 提高到 250，并给 PostgreSQL 6G 硬内存上限和 1.5G 软预留；默认一个 API 容器加两个 Worker 的部署仍保留约 130 个连接余量。
 
 ## Alternatives considered
 
