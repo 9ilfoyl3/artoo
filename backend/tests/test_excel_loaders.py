@@ -6,6 +6,7 @@ import base64
 import io
 import random
 import re
+import struct
 import subprocess
 import sys
 import zipfile
@@ -367,6 +368,31 @@ def test_xlsx_archive_limits_reject_excessive_entries(tmp_path):
 
     with pytest.raises(SpreadsheetLimitError, match="ZIP 目录"):
         validate_xlsx_archive(path, limits)
+
+
+def test_archive_defaults_keep_weknora_bounds_with_streaming_entry_limit():
+    settings = get_settings()
+
+    assert settings.excel_zip_max_entries == 8192
+    assert settings.excel_zip_max_directory_bytes == 4 << 20
+    assert settings.excel_zip_max_entry_bytes == 128 << 20
+    assert settings.excel_zip_max_total_bytes == 256 << 20
+    assert settings.excel_libreoffice_max_output_bytes == 128 << 20
+
+
+def test_xlsx_archive_rejects_underreported_entry_size(tmp_path):
+    path = tmp_path / "underreported.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("payload", b"a" * 16)
+    data = bytearray(path.read_bytes())
+    central = data.index(b"PK\x01\x02")
+    struct.pack_into("<I", data, central + 24, 15)
+    path.write_bytes(data)
+
+    with pytest.raises(
+        (SpreadsheetLimitError, spreadsheet_preflight.SpreadsheetFormatError)
+    ):
+        validate_xlsx_archive(str(path))
 
 
 def test_large_xlsx_zip_directory_is_read_from_file_tail(tmp_path):

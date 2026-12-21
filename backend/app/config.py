@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     excel_parse_timeout_seconds: int = 120
     excel_zip_max_entries: int = 8192
     excel_zip_max_directory_bytes: int = 4 * 1024 * 1024
-    excel_zip_max_entry_bytes: int = 64 * 1024 * 1024
+    excel_zip_max_entry_bytes: int = 128 * 1024 * 1024
     excel_zip_max_total_bytes: int = 256 * 1024 * 1024
     excel_libreoffice_fallback_enabled: bool = True
     excel_libreoffice_timeout_seconds: int = 60

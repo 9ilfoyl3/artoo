@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -99,7 +100,7 @@ def detect_spreadsheet_format(file_path: str) -> str | None:
     return None
 
 
-def _validate_zip_directory(file_path: str, settings: Settings) -> None:
+def _validate_zip_directory(file_path: str, settings: Settings) -> int:
     size = os.path.getsize(file_path)
     with open(file_path, "rb") as handle:
         handle.seek(max(0, size - (65536 + 22)))
@@ -119,12 +120,13 @@ def _validate_zip_directory(file_path: str, settings: Settings) -> None:
         or (end >= 20 and tail[end - 20:end - 16] == b"PK\x06\x07")
     ):
         raise SpreadsheetLimitError("XLSX ZIP 目录过大、分卷或使用不支持的 ZIP64")
+    return count
 
 
 def validate_xlsx_archive(file_path: str, settings: Settings | None = None) -> None:
     """限制 XLSX 条目数量、声明大小和真实展开大小。"""
     settings = settings or get_settings()
-    _validate_zip_directory(file_path, settings)
+    expected_count = _validate_zip_directory(file_path, settings)
     try:
         archive = zipfile.ZipFile(file_path)
     except (OSError, zipfile.BadZipFile) as exc:
@@ -132,8 +134,11 @@ def validate_xlsx_archive(file_path: str, settings: Settings | None = None) -> N
 
     with archive:
         entries = archive.infolist()
-        if len(entries) > settings.excel_zip_max_entries:
-            raise SpreadsheetLimitError("XLSX 条目数超过限制")
+        if (
+            len(entries) != expected_count
+            or len(entries) > settings.excel_zip_max_entries
+        ):
+            raise SpreadsheetLimitError("XLSX 条目数不一致或超过限制")
         declared_total = sum(entry.file_size for entry in entries)
         if declared_total > settings.excel_zip_max_total_bytes:
             raise SpreadsheetLimitError("XLSX 声明展开大小超过限制")
@@ -146,9 +151,11 @@ def validate_xlsx_archive(file_path: str, settings: Settings | None = None) -> N
 
         actual_total = 0
         for entry in entries:
+            probe = copy(entry)
+            probe.file_size += 1
             actual = 0
             try:
-                with archive.open(entry) as stream:
+                with archive.open(probe) as stream:
                     while chunk := stream.read(65536):
                         actual += len(chunk)
                         actual_total += len(chunk)
