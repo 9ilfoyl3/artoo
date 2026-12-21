@@ -1,9 +1,10 @@
-"""TableChunker - CSV/XLSX 表格数据切分器
+"""TableChunker - CSV 等通用表格文本切分器
 
 处理已加载的表格文本（Markdown 表格格式或键值对格式），
 按行分组为父块，每行作为子块。
 
-适用于：CSV、XLSX 等表格类文件。
+适用于：CSV 及未提供结构化预切分的表格文本。XLS/XLSX 由 Excel loader
+直接生成带工作表、行号和父子映射的结构化块，不经过这里。
 """
 
 import re
@@ -29,7 +30,7 @@ class TableChunker(BaseChunker):
     - 子块：每行数据单独作为一个子块
 
     支持两种输入格式：
-    1. Markdown 表格格式（CsvLoader/XlsxLoader 窄行模式输出）
+    1. Markdown 表格格式（CsvLoader 窄行模式输出）
     2. 键值对格式（CsvLoader 宽行模式输出，以空行分隔）
     """
 

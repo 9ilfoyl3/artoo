@@ -41,11 +41,13 @@ WORKDIR /app
 #   libglib2.0-0        pymupdf 等
 #   curl                healthcheck
 #   libreoffice-writer  旧版 Word (.doc) 转 .docx（soffice --headless）
+#   libreoffice-calc    非标准 xls/xlsx 的受限 xlsx 归一化回退
 #   fonts-noto-cjk      LibreOffice 转换中日韩文档时的字体，避免中文乱码/丢字
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     curl \
     libreoffice-writer \
+    libreoffice-calc \
     fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /app/data

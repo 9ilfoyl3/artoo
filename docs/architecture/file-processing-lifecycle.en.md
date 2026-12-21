@@ -548,10 +548,14 @@ No transaction remains open across OCR, Embedding, or Milvus work. Chunking and 
 | `doc` | Word parsing and structural recovery |
 | `txt/md` | UTF-8 read with ignored decode errors |
 | `csv` | Header-aware Markdown or key-value pre-chunking |
-| `xlsx` | Sheet and row-width aware pre-chunking |
+| `xls/xlsx` | Content detection, bounded repair, semantic normalization, streaming rows, and structured parent/child pre-chunking |
 | `pptx` | Slide text and embedded images |
 | `jpg/jpeg/png` | Empty text to trigger OCR |
 | `mp3/wav/m4a/flac/ogg` | Audio marker to trigger ASR |
+
+Before reading a workbook, the Excel loader detects the real XLS/XLSX container from its content rather than relying on the extension. XLSX validates the ZIP directory, entry count, and actual expanded size before repairing common packaging defects. XLS and XLSX expand merged cells within a budget and materialize percentage and date display text. Formulas use only cached workbook values and are never executed; missing caches are counted. Header detection is conservative by default: when uncertain, the first row stays as data with `A/B/C` column labels. `EXCEL_HEADER_MODE` can force `first_row` or `none`.
+
+When native parsing fails, a bounded LibreOffice fallback runs only for content still recognizable as XLS/XLSX. `.et` is not accepted by the upload allowlist. Sheets, scanned rows, cells, per-cell characters, merged expansion, output characters, and parse time each have an independent budget. Exceeding a budget fails the document explicitly instead of silently truncating it.
 
 Loaders may emit page structure, pre-chunked content, and temporary images. Temporary files are cleaned at the end of the processing unit.
 
@@ -607,7 +611,7 @@ The pipeline builds parent and child chunks:
 - Children support precise retrieval.
 - Children retain a parent mapping and optional heading breadcrumb.
 
-CSV/XLSX loaders pre-chunk their rows and skip the generic chunker. Other text routes to the structure-aware chunker unless the KB explicitly selects a genre-specific chunker.
+CSV keeps the existing `pre_chunked` loader path with no behavior change. XLS/XLSX produce structured parent/child groups: parents retain contiguous data rows, while children retain the header and one row with sheet and row locators. They bypass the generic chunker. Other text routes to the structure-aware chunker unless the KB explicitly selects a genre-specific chunker.
 
 An absolute size guard runs after every chunker to prevent oversized blocks.
 

@@ -12,7 +12,7 @@
 - 子块用于精准检索，父块用于上下文返回
 
 TODO: [架构] 实现多 chunker 策略路由，根据文件类型 + 内容特征自动选择最优切分策略：
-  - TableChunker: CSV/XLSX 表格数据（已通过 loader pre_chunked 实现）
+  - TableChunker: CSV 等通用表格文本；XLS/XLSX 由 Excel loader 结构化预切分
   - LawsChunker: 法律文书（按条款、判决结构切分）
   - PaperChunker: 学术论文（按 Abstract/Section/References 切分）
   - QAChunker: 问答对格式
@@ -258,6 +258,8 @@ class ChunkResult:
     child_chunks: list[str]                     # 小块，用于精准检索
     parent_child_map: dict[int, list[int]]      # 父→子映射 (parent_index -> [child_indices])
     context_headers: list[str] = field(default_factory=list)  # 与 child_chunks 一一对应的面包屑标题
+    parent_metadata: list[dict] = field(default_factory=list)  # 与 parent_chunks 一一对应的来源元数据
+    child_metadata: list[dict] = field(default_factory=list)  # 与 child_chunks 一一对应的来源元数据
 
 
 class HierarchicalChunker:
@@ -972,29 +974,49 @@ def enforce_size_limits(
     new_children: list[str] = []
     new_map: dict[int, list[int]] = {}
     new_headers: list[str] = []
+    has_parent_metadata = bool(result.parent_metadata)
+    has_child_metadata = bool(result.child_metadata)
+    new_parent_metadata: list[dict] = []
+    new_child_metadata: list[dict] = []
 
     for p_idx, parent_text in enumerate(result.parent_chunks):
         child_indices = result.parent_child_map.get(p_idx, [])
+        parent_metadata = (
+            result.parent_metadata[p_idx]
+            if p_idx < len(result.parent_metadata)
+            else {}
+        )
 
         if len(parent_text) <= parent_size:
             # 父块合规：保留父块，仅对超限子块再切
             np_idx = len(new_parents)
             new_parents.append(parent_text)
+            if has_parent_metadata:
+                new_parent_metadata.append(parent_metadata)
             kept: list[int] = []
             for c_idx in child_indices:
                 if c_idx >= len(result.child_chunks):
                     continue
                 ctext = result.child_chunks[c_idx]
                 cheader = headers[c_idx] if c_idx < len(headers) else ""
+                child_metadata = (
+                    result.child_metadata[c_idx]
+                    if c_idx < len(result.child_metadata)
+                    else {}
+                )
                 if len(ctext) <= child_size:
                     kept.append(len(new_children))
                     new_children.append(ctext)
                     new_headers.append(cheader)
+                    if has_child_metadata:
+                        new_child_metadata.append(child_metadata)
                 else:
                     for sub in helper._split_child_by_size(ctext):
                         kept.append(len(new_children))
                         new_children.append(sub)
                         new_headers.append(cheader)
+                        if has_child_metadata:
+                            new_child_metadata.append(child_metadata)
             new_map[np_idx] = kept
         else:
             # 父块超限：按句子边界重切为子父块，逐个派生子块
@@ -1004,11 +1026,15 @@ def enforce_size_limits(
             for sub_parent in helper._split_by_sentences(parent_text, parent_size):
                 np_idx = len(new_parents)
                 new_parents.append(sub_parent)
+                if has_parent_metadata:
+                    new_parent_metadata.append(parent_metadata)
                 kept = []
                 for sub_child in helper._split_child_chunks(sub_parent):
                     kept.append(len(new_children))
                     new_children.append(sub_child)
                     new_headers.append(base_header)
+                    if has_child_metadata:
+                        new_child_metadata.append(parent_metadata)
                 new_map[np_idx] = kept
 
     return ChunkResult(
@@ -1016,4 +1042,6 @@ def enforce_size_limits(
         child_chunks=new_children,
         parent_child_map=new_map,
         context_headers=new_headers,
+        parent_metadata=new_parent_metadata,
+        child_metadata=new_child_metadata,
     )

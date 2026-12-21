@@ -1,6 +1,7 @@
 """配置管理"""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings
 
@@ -32,6 +33,24 @@ class Settings(BaseSettings):
     # 文档解析/切片、pymilvus 同步检索、bcrypt 口令哈希等。
     # 0 = 用 Python 默认 min(32, CPU+4)；设正整数则显式固定上限（按 CPU 核数调）。
     thread_pool_max_workers: int = 0
+
+    # Excel 解析护栏（仅作用于 xls/xlsx，不影响 CSV 与其他文档链路）
+    excel_header_mode: Literal["auto", "first_row", "none"] = "auto"
+    excel_group_max_chars: int = 5000
+    excel_max_sheets: int = 128
+    excel_max_rows_per_sheet: int = 200_000
+    excel_max_cells_per_sheet: int = 2_000_000
+    excel_max_cell_chars: int = 100_000
+    excel_max_output_chars: int = 20_000_000
+    excel_max_merged_cells: int = 100_000
+    excel_parse_timeout_seconds: int = 120
+    excel_zip_max_entries: int = 8192
+    excel_zip_max_directory_bytes: int = 4 * 1024 * 1024
+    excel_zip_max_entry_bytes: int = 64 * 1024 * 1024
+    excel_zip_max_total_bytes: int = 256 * 1024 * 1024
+    excel_libreoffice_fallback_enabled: bool = True
+    excel_libreoffice_timeout_seconds: int = 60
+    excel_libreoffice_max_output_bytes: int = 128 * 1024 * 1024
 
     # Milvus
     milvus_host: str = "localhost"
