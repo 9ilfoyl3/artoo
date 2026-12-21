@@ -24,14 +24,20 @@
 
 ```
 dist/
-├── app-images.tar          # 应用镜像（backend + frontend）
-├── infra-images.tar        # 中间件镜像（首次完整包才有；--app-only 更新包无此文件）
-├── docker-compose.yml      # 编排文件（唯一真源）
-├── .env.example            # 配置模板（首次运行自动复制为 .env）
-├── install.sh              # 部署 / 运维一体化脚本
+├── app-images.tar                     # 应用镜像（backend + frontend）
+├── infra-images.tar                   # 中间件镜像（首次完整包才有；更新包无此文件）
+├── docker-compose.yml                 # 生产编排文件
+├── .env.example                       # 配置模板
+├── install.sh                         # 部署 / 运维一体化脚本
+├── DELIVERY.md                        # 首次部署 / 更新部署实施手册
+├── DEPLOY.md                          # 本运维手册
+├── MIGRATION.md                       # v1.0.1 更新迁移说明
+├── migrate_fair_ingestion_queues.py   # 旧队列迁移脚本（更新时使用）
+├── SHA256SUMS                         # 镜像校验和
 ├── deploy/
-│   └── milvus-user.yaml    # Milvus mmap 调优配置
-└── frontend/public/config.js  # 前端运行时配置（挂载覆盖，改完刷新即生效）
+│   ├── milvus-user.yaml               # Milvus mmap 调优配置
+│   └── reset-knowledge-data.sh        # 知识数据清理脚本
+└── frontend/public/config.js          # 前端运行时配置（挂载覆盖，改完刷新即生效）
 ```
 
 将整个 `dist/` 目录拷贝到目标服务器任意路径（如 `/opt/artoo`），后续所有命令均在该目录内执行。
@@ -115,10 +121,19 @@ bash install.sh  # 重新执行部署
 
 ### 性能调优（按硬件调整，不配用默认值）
 
-关键项：`PIPELINE_MAX_CONCURRENT`（文档并发，GPU 推 3 / CPU 推 1-2）、`PIPELINE_EMBED_CONCURRENCY`（批处理 Embedding 并发）、`SESSION_UPLOAD_EMBED_CONCURRENCY`（交互附件 Embedding 预留并发）。两者之和不应超过模型服务可承受总并发，远程服务报 429 时优先降低批处理并发。会话附件默认由独立 `session-upload-worker` 进程消费，`SESSION_UPLOAD_SESSION_MAX_INFLIGHT=1` 防止单会话批量上传阻塞其他会话。
+| 配置项 | 作用 | 建议 |
+| --- | --- | --- |
+| `PIPELINE_MAX_CONCURRENT` | Worker 文档处理并发 | GPU 环境可推 3；CPU 环境建议 1-2 |
+| `PIPELINE_FAIR_TARGET_PARALLELISM` | 文档公平调度目标总并发 | 与 Worker 副本和模型承载能力匹配 |
+| `PIPELINE_EMBED_CONCURRENCY` | 文档批处理 Embedding 并发 | 远程模型报 429 时优先降低 |
+| `SESSION_UPLOAD_EMBEDDED_WORKER_ENABLED` | 会话附件是否由主 backend 内嵌消费 | 生产必须为 `false`，使用独立进程 |
+| `SESSION_UPLOAD_TARGET_PARALLELISM` | 会话附件公平调度目标并发 | 与 `session-upload-worker` 配置匹配 |
+| `SESSION_UPLOAD_SESSION_MAX_INFLIGHT` | 单会话最大在途任务数 | 默认 1，防止一个会话批量上传阻塞其他会话 |
+| `SESSION_UPLOAD_EMBED_CONCURRENCY` | 会话附件独立 Embedding 并发 | 与文档批处理并发分别核算 |
 
-会话附件公平队列的布局、指标、升级迁移和回滚步骤见
-[`docs/session-upload-fair-queue.md`](../docs/session-upload-fair-queue.md)。
+文档入库与交互附件使用独立 Worker 和独立 Embedding 门控。两者并发之和不能超过模型服务的总承载能力；多副本部署时要按副本数计算总并发，或由模型网关统一限流。
+
+v1.0.1 的公平队列布局、更新迁移和回滚步骤见交付包根目录的 `MIGRATION.md`。
 
 ---
 
@@ -151,24 +166,53 @@ bash install.sh status               # 查看服务健康状态
 
 ## 六、应用更新升级
 
-开发提供**仅应用镜像的更新包**（`app-images.tar`，通过 `make build-app` 构建，不含中间件）。更新流程：
+### 新部署与更新的区别
 
-1. 用新的 `app-images.tar` 替换 `dist/` 目录内的旧文件
-2. 执行更新命令：
+| 场景 | 使用包 | 是否迁移公平队列 |
+| --- | --- | --- |
+| 新部署 | `v1.0.1-artoo-deploy-amd64/` 或 `v1.0.1-artoo-deploy-arm64/` | **不需要** |
+| 已有环境更新 | `v1.0.1-artoo-update-amd64/` 或 `v1.0.1-artoo-update-arm64/` | **需要** |
 
-```bash
-bash install.sh update            # 更新全部应用
-bash install.sh update backend    # 只更新后端
+新部署完成 `.env` 配置后执行 `bash install.sh`，不需要执行 document/session 公平队列迁移。
+
+### 更新前检查与备份
+
+1. 确认现场 CPU 架构与更新包一致。
+2. 备份 `.env`、`docker-compose.yml`、PostgreSQL 和 Redis。
+3. 检查现有容器名和镜像名。标准环境为 `arag-*` 容器、`artoo-backend` / `artoo-frontend` 镜像。
+4. 如果现场使用 `amain-*` 或其它历史命名，不要整套覆盖 Compose，只合并新增服务、依赖和环境变量。
+5. 确认没有误用 `artoo-legal-*` / `alegal-*` 镜像和配置。
+
+### v1.0.1 更新流程
+
+v1.0.1 引入新的公平队列布局，旧 Worker 不读取新队列。完整命令见包内 `MIGRATION.md`，顺序必须是：
+
+```text
+校验更新包
+→ 备份配置、PostgreSQL、Redis
+→ 加载 app-images.tar
+→ 合并 Compose 与 .env
+→ 停止 worker / session-upload-worker / backend
+→ 执行数据库 migrate
+→ document 公平队列 dry-run + 正式迁移
+→ session 公平队列 dry-run + 正式迁移
+→ 启动 backend / worker / session-upload-worker / frontend
+→ 验收后清理旧队列
 ```
 
-`update` 会加载新镜像 → 停止 Worker → 执行一次性数据库迁移 → 重建应用容器 →
-恢复 Worker，并默认保留被顶替的旧镜像。迁移失败时不会启动新 Backend/Worker。
-中间件不受影响，数据完整保留。
+合并配置时必须确保：
 
-更新前会自动为当前 backend/frontend 打 `rollback-pre-update-<时间>` 标签，旧镜像默认保留用于回滚；磁盘空间紧张时显式执行
-`CLEAN_OLD_IMAGES=1 bash install.sh update` 才会清理被顶替的镜像。
+- Compose 中存在独立 `session-upload-worker` 服务。
+- `.env` 保留现场已有值，只补充新增变量。
+- `.env` 设置 `SESSION_UPLOAD_EMBEDDED_WORKER_ENABLED=false`。
 
-> 更新只动 `migrate/backend/worker/session-upload-worker/frontend`（`migrate` 复用 backend 镜像），不重建中间件，无数据丢失风险。
+不要只执行 `bash install.sh update` 后立即开放业务：该脚本负责数据库迁移和应用容器重建，但公平队列迁移必须按 `MIGRATION.md` 单独执行。旧队列未迁移时，旧 Worker 不识别新队列，新 Worker 也不读取旧队列，任务会表现为长期排队。
+
+### 回滚与旧镜像
+
+更新前保留上一版完整包或更新包。更新脚本会为当前 backend/frontend 创建 `rollback-pre-update-<时间>` 标签；默认保留旧应用镜像。验收通过后才可考虑 `CLEAN_OLD_IMAGES=1` 清理。
+
+公平队列迁移默认保留旧 Redis key。迁移验收前不要执行 `--cleanup`；需要回滚时保持旧 Worker 停止，并恢复旧应用和旧队列数据。
 
 ---
 
@@ -233,9 +277,200 @@ NEO4J_PASSWORD=<自定义强密码>
 | 部分中间件未就绪 | `docker ps --filter name=arag-` 查看容器状态；Milvus 依赖 etcd/minio healthy 才启动，耐心等待 |
 | 应用启动失败 | 先看 `bash install.sh logs migrate`，再看 backend；迁移失败时 Backend/Worker 不会启动 |
 | 启动卡在数据库迁移 | 检查是否有 Worker 长事务；新版迁移有 5 秒 `lock_timeout`，会快速失败而不是无限等待 |
+| 更新后文档一直排队 | 旧 `pipeline:tasks*` 未迁移，或旧 Worker 仍占用旧队列；按 `MIGRATION.md` 执行 document 迁移 |
+| 更新后会话附件一直排队 | 旧 `session_upload:tasks` 未迁移；确认 `session-upload-worker` 已启动并按 `MIGRATION.md` 执行 session 迁移 |
+| `session-upload-worker` 未启动 | 检查 Compose 是否合并了新服务，且 `SESSION_UPLOAD_EMBEDDED_WORKER_ENABLED=false` |
+| 任务被重复处理 | 检查旧 Worker 是否已停止；迁移和新 Worker 启动期间只允许一套 Worker 消费 |
 | 前端能开、问答报错 | 检查前端「模型管理」是否已配置 LLM / Embedding / Rerank 服务地址 |
 | 改了 `config.js` 不生效 | 该文件挂载覆盖，改完刷新浏览器即可，无需重建 |
 | 架构不匹配无法启动 | 确认离线包架构与服务器 CPU 架构一致（amd64 / arm64） |
+
+---
+
+## 十一、完整 .env 配置项对照表
+
+下表覆盖 v1.0.1 `.env.example` 的全部配置项。带“生产必改”的项必须在首次部署或更新配置时替换，其它值按现场模型服务能力和硬件资源调整。
+
+### 端口与进程
+
+| 配置项 | 默认/示例 | 说明 |
+| --- | --- | --- |
+| `FRONTEND_PORT` | `8888` | 前端对外端口 |
+| `BACKEND_PORT` | `8000` | 后端 API 对外端口 |
+| `BACKEND_WORKERS` | `2` | Uvicorn backend 进程数；单机约 50 人建议 2，最多 2-4 |
+| `POSTGRES_PASSWORD` | `postgres` | PostgreSQL 密码；生产必须修改，并与现场数据卷初始化密码一致 |
+| `TZ` | `Asia/Shanghai` | 容器、日志和数据库显示时区 |
+
+### 认证与初始管理员
+
+| 配置项 | 默认/示例 | 说明 |
+| --- | --- | --- |
+| `JWT_SECRET` | 示例值 | JWT HS256 签名密钥；**生产必改**，使用随机长字符串 |
+| `SUPER_ADMIN_USERNAME` | `superadmin` | 首次启动创建的超管用户名 |
+| `SUPER_ADMIN_PASSWORD` | `superadmin123` | 初始超管密码；**生产必改**，首次登录强制改密 |
+| `REGISTRATION_MODE` | `invite_only` | `invite_only` 仅邀请建号；`self_serve` 开放自助注册 |
+
+### LLM、Embedding 与 Rerank
+
+| 配置项 | 默认/示例 | 说明 |
+| --- | --- | --- |
+| `LLM_PROVIDER` | `vllm` | 大模型 provider 类型；应匹配实际 OpenAI 兼容服务 |
+| `LLM_BASE_URL` | 空 | 大模型服务地址；也可部署后在前端模型管理中配置 |
+| `LLM_MODEL` | 空 | 大模型名称 |
+| `LLM_API_KEY` | 空 | 大模型访问密钥 |
+| `EMBED_BASE_URL` | 空 | Embedding 服务地址，通常填写到 `/v1` |
+| `EMBED_MODEL` | `BAAI/bge-m3` | Embedding 模型名称，必须与实际服务一致 |
+| `EMBED_API_KEY` | 空 | Embedding 服务访问密钥 |
+| `EMBED_SPARSE_ENABLED` | `true` | 是否启用 Sparse 向量；服务必须支持 `/embed_sparse` |
+| `RERANK_BASE_URL` | 空 | Rerank 服务地址 |
+| `RERANK_MODEL` | `BAAI/bge-reranker-v2-m3` | Rerank 模型名称 |
+| `RERANK_API_KEY` | 空 | Rerank 服务访问密钥 |
+
+### 数据库连接池与迁移
+
+| 配置项 | 默认/示例 | 说明 |
+| --- | --- | --- |
+| `DB_POOL_SIZE` | `10` | 每个进程常驻数据库连接数 |
+| `DB_MAX_OVERFLOW` | `20` | 每个进程在常驻池之外允许的突发连接数 |
+| `DB_POOL_TIMEOUT_SECONDS` | `10` | 从连接池获取连接的最长等待时间 |
+| `DB_POOL_RECYCLE_SECONDS` | `1800` | 连接回收周期，避免长期空闲连接失效 |
+| `AUTO_MIGRATE_ON_STARTUP` | `false` | 生产由独立 `migrate` 服务迁移；不要改为多进程自动迁移 |
+| `MIGRATION_LOCK_TIMEOUT_SECONDS` | `5` | 数据库迁移获取锁的最长等待时间 |
+| `MIGRATION_STATEMENT_TIMEOUT_SECONDS` | `300` | 单条迁移语句超时时间 |
+
+### 文档处理与知识库公平队列
+
+| 配置项 | 默认/示例 | 说明 |
+| --- | --- | --- |
+| `THREAD_POOL_MAX_WORKERS` | `0` | Python 阻塞线程池上限；`0` 使用运行时默认值 |
+| `PIPELINE_MAX_CONCURRENT` | `4` | 单个文档 Worker 同时处理的文档数 |
+| `PIPELINE_FAIR_TARGET_PARALLELISM` | `4` | 文档公平调度集群总目标并发；多副本时填写总并发 |
+| `PIPELINE_KB_MAX_INFLIGHT` | `4` | 单个知识库最大在途文档数；多 KB 竞争时调度器还会动态降低 |
+| `PIPELINE_FAIR_LEASE_TTL_SECONDS` | `90` | 文档公平队列租约有效期 |
+| `PIPELINE_FAIR_LEASE_RENEW_SECONDS` | `30` | 文档公平队列租约续期间隔 |
+| `PIPELINE_FAIR_POLL_MS` | `100` | 公平调度空闲轮询间隔，单位毫秒 |
+| `PIPELINE_EMBED_CONCURRENCY` | `4` | 所有文档共享的 Embedding 全局并发上限 |
+| `PIPELINE_EMBED_PER_DOC_CONCURRENCY` | `2` | 单文档 Embedding 并发上限，必须小于全局并发 |
+| `PIPELINE_EMBED_BATCH_SIZE` | `32` | 单批发送给 Embedding 服务的文本数 |
+| `PIPELINE_EMBED_MAX_CONNECTIONS` | `20` | Embedding HTTP 连接池上限，应覆盖并发请求数 |
+| `PIPELINE_OCR_CONCURRENCY` | `4` | 所有文档共享的 OCR 并发上限 |
+| `PIPELINE_SLOW_LANE_MIN_MB` | `10` | 达到该大小的文件进入慢道，单位 MB |
+| `PIPELINE_SLOW_MAX_CONCURRENT` | `1` | 单 Worker 慢道最大在途文档数，应为快道保留额度 |
+
+### 会话附件交互队列
+
+| 配置项 | 默认/示例 | 说明 |
+| --- | --- | --- |
+| `SESSION_UPLOAD_EMBEDDED_WORKER_ENABLED` | `false` | 生产必须为 `false`，使用独立 `session-upload-worker` |
+| `SESSION_UPLOAD_MAX_CONCURRENT` | `4` | 会话附件 Worker 最大并发任务数 |
+| `SESSION_UPLOAD_TARGET_PARALLELISM` | `4` | 会话附件公平调度集群总目标并发 |
+| `SESSION_UPLOAD_SESSION_MAX_INFLIGHT` | `1` | 单会话最大在途任务数，避免单个会话阻塞其他会话 |
+| `SESSION_UPLOAD_TENANT_MAX_INFLIGHT` | `4` | 单租户最大在途任务数 |
+| `SESSION_UPLOAD_LEASE_TTL_SECONDS` | `90` | 会话队列租约有效期 |
+| `SESSION_UPLOAD_LEASE_RENEW_SECONDS` | `30` | 会话队列租约续期间隔 |
+| `SESSION_UPLOAD_POLL_MS` | `100` | 会话公平调度空闲轮询间隔，单位毫秒 |
+| `SESSION_UPLOAD_MAX_PENDING_FILES_PER_SESSION` | `20` | 单会话最大排队文件数；超限返回 429 |
+| `SESSION_UPLOAD_EMBED_CONCURRENCY` | `2` | 会话附件独立 Embedding 并发池 |
+| `SESSION_UPLOAD_EMBED_PER_TASK_CONCURRENCY` | `1` | 单个会话附件任务的 Embedding 并发上限 |
+
+### 知识图谱（可选）
+
+| 配置项 | 默认/示例 | 说明 |
+| --- | --- | --- |
+| `GRAPH_ENABLE` | `false` | 图谱总开关；普通包默认关闭，开启需要图谱版镜像和 Neo4j |
+| `NEO4J_USERNAME` | `neo4j` | Neo4j 用户名 |
+| `NEO4J_PASSWORD` | `password` | Neo4j 密码；启用图谱时生产必须修改 |
+| `NEO4J_MAX_POOL_SIZE` | `50` | Neo4j 应用连接池上限 |
+| `NEO4J_CONN_TIMEOUT` | `5` | Neo4j 连接超时，单位秒 |
+| `GRAPH_QUERY_TIMEOUT` | `10` | 单次图查询超时，单位秒 |
+| `GRAPH_EXTRACT_CONCURRENCY` | `2` | 图谱抽取并发上限 |
+| `GRAPH_EXTRACT_MAX_RETRIES` | `3` | 图谱抽取子任务最大重试次数 |
+
+### 资源档位推荐
+
+以下为参考手册的初始配置档位。共享服务器必须先看 `MemAvailable`、Swap、其它业务实际占用和 CPU load，不能只看 `MemTotal`。
+
+| 现场资源 | `BACKEND_WORKERS` | `PIPELINE_MAX_CONCURRENT` | `PIPELINE_FAIR_TARGET_PARALLELISM` | `PIPELINE_KB_MAX_INFLIGHT` | backend `mem_limit` | worker `mem_limit` | `PIPELINE_SLOW_MAX_CONCURRENT` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 可用内存 < 32G，CPU < 16 核 | 2 | 2 | 2 | 2 | 4g | 6g | 1 |
+| 可用内存 32-64G，CPU 16-32 核 | 2 | 4 | 4 | 4 | 4g | 6g | 1 |
+| 可用内存 64-128G，CPU 32-64 核 | 4 | 6 | 6 | 5 | 8g | 10g | 1 |
+| 可用内存 > 128G，CPU > 64 核 | 4 | 8 | 8 | 6 | 8g | 12g | 2 |
+
+`PIPELINE_FAIR_TARGET_PARALLELISM` 是集群总目标并发。单 Worker 时与 `PIPELINE_MAX_CONCURRENT` 一致；多 Worker 副本时填写所有副本的目标并发总和。`PIPELINE_KB_MAX_INFLIGHT` 建议略低于单 Worker 处理并发，为多个知识库同时上传保留全局槽位。
+
+数据库连接数约束：
+
+```text
+(BACKEND_WORKERS + Worker 进程数)
+× (DB_POOL_SIZE + DB_MAX_OVERFLOW)
+≤ PostgreSQL max_connections - 预留连接
+```
+
+默认 PostgreSQL `max_connections=200`，建议至少保留 30 个连接给迁移、监控和运维。
+
+| 进程配置 | `DB_POOL_SIZE` | `DB_MAX_OVERFLOW` | 最坏连接数 |
+| --- | ---: | ---: | ---: |
+| 2 backend + 1 worker | 8 | 16 | 72 |
+| 2 backend + 1 worker | 10 | 20 | 90 |
+| 4 backend + 1 worker | 10 | 20 | 150 |
+
+### 大型环境推荐默认配置
+
+适用于可用内存大于 128G、CPU 多于 64 核，且没有其它重负载业务大量争用资源的初始部署。现场必须根据真实峰值继续调整，不能直接长期固定。
+
+```dotenv
+BACKEND_WORKERS=4
+PIPELINE_MAX_CONCURRENT=8
+
+PIPELINE_FAIR_TARGET_PARALLELISM=8
+PIPELINE_KB_MAX_INFLIGHT=6
+PIPELINE_FAIR_LEASE_TTL_SECONDS=90
+PIPELINE_FAIR_LEASE_RENEW_SECONDS=30
+PIPELINE_FAIR_POLL_MS=100
+
+PIPELINE_SLOW_LANE_MIN_MB=10
+PIPELINE_SLOW_MAX_CONCURRENT=2
+
+PIPELINE_EMBED_CONCURRENCY=12
+PIPELINE_EMBED_PER_DOC_CONCURRENCY=2
+PIPELINE_EMBED_BATCH_SIZE=32
+PIPELINE_EMBED_MAX_CONNECTIONS=20
+
+PIPELINE_OCR_CONCURRENCY=4
+THREAD_POOL_MAX_WORKERS=32
+
+SESSION_UPLOAD_EMBEDDED_WORKER_ENABLED=false
+SESSION_UPLOAD_MAX_CONCURRENT=4
+SESSION_UPLOAD_TARGET_PARALLELISM=4
+SESSION_UPLOAD_SESSION_MAX_INFLIGHT=1
+SESSION_UPLOAD_TENANT_MAX_INFLIGHT=4
+SESSION_UPLOAD_LEASE_TTL_SECONDS=90
+SESSION_UPLOAD_LEASE_RENEW_SECONDS=30
+SESSION_UPLOAD_POLL_MS=100
+SESSION_UPLOAD_MAX_PENDING_FILES_PER_SESSION=20
+SESSION_UPLOAD_EMBED_CONCURRENCY=2
+SESSION_UPLOAD_EMBED_PER_TASK_CONCURRENCY=1
+
+DB_POOL_SIZE=10
+DB_MAX_OVERFLOW=20
+DB_POOL_TIMEOUT_SECONDS=10
+DB_POOL_RECYCLE_SECONDS=1800
+
+AUTO_MIGRATE_ON_STARTUP=false
+MIGRATION_LOCK_TIMEOUT_SECONDS=5
+MIGRATION_STATEMENT_TIMEOUT_SECONDS=300
+```
+
+该模板的最坏数据库连接数为 `(4 个 backend + 1 个 worker) × (10 + 20) = 150`，低于默认 200 个连接上限并保留 50 个连接余量。对应 Compose 建议内存上限：
+
+```yaml
+backend: 8g
+worker: 12g
+session-upload-worker: 3g
+```
+
+如果现场还运行其它重负载业务，或 Embedding、Reranker、OCR 服务容量有限，优先降低 `PIPELINE_MAX_CONCURRENT`、`PIPELINE_EMBED_CONCURRENCY` 和 `SESSION_UPLOAD_EMBED_CONCURRENCY`。文档入库和会话附件使用独立 Worker，但共享模型服务总容量，两个 Embedding 并发之和不能超过模型服务承载能力。
 
 ---
 
@@ -250,3 +485,27 @@ docker compose -f docker-compose.yml up -d backend worker session-upload-worker 
 ```
 
 > 生产脚本按显式服务名启动（不依赖 profiles），以兼容 Compose V1/V2。
+
+更新部署的公平队列迁移不能省略，完整命令见 `MIGRATION.md`。核心顺序为：
+
+```bash
+docker compose stop worker session-upload-worker backend || true
+docker compose up -d --force-recreate migrate
+docker wait arag-migrate
+
+docker compose run --rm --no-deps \
+  -v "$PWD/migrate_fair_ingestion_queues.py:/app/scripts/migrate_fair_ingestion_queues.py:ro" \
+  backend python -m scripts.migrate_fair_ingestion_queues --target document --dry-run
+docker compose run --rm --no-deps \
+  -v "$PWD/migrate_fair_ingestion_queues.py:/app/scripts/migrate_fair_ingestion_queues.py:ro" \
+  backend python -m scripts.migrate_fair_ingestion_queues --target document --yes
+
+docker compose run --rm --no-deps \
+  -v "$PWD/migrate_fair_ingestion_queues.py:/app/scripts/migrate_fair_ingestion_queues.py:ro" \
+  backend python -m scripts.migrate_fair_ingestion_queues --target session --dry-run
+docker compose run --rm --no-deps \
+  -v "$PWD/migrate_fair_ingestion_queues.py:/app/scripts/migrate_fair_ingestion_queues.py:ro" \
+  backend python -m scripts.migrate_fair_ingestion_queues --target session --yes
+
+docker compose up -d --force-recreate backend worker session-upload-worker frontend
+```
