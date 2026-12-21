@@ -42,9 +42,7 @@ from sqlalchemy import delete as sa_delete, func, select
 from app.api.errors import (
     EmptyDocumentContentError,
     FileTooLargeError,
-    SessionUploadQueueFullError,
 )
-from app.config import get_settings
 from app.pipeline.factory import create_pipeline
 from app.schema.db import SessionChunk, SessionFile
 from app.session_upload.events import (
@@ -365,21 +363,6 @@ class SessionUploadService:
         queue = self.queue
         if queue is None:
             raise RuntimeError("会话上传队列不可用，请稍后重试")
-
-        pending_limit = get_settings().session_upload_max_pending_files_per_session
-        if pending_limit > 0:
-            async with self._db_session_factory() as session:
-                pending = await session.scalar(
-                    select(func.count(SessionFile.id)).where(
-                        SessionFile.session_id == session_id,
-                        SessionFile.status.in_(("queued", "processing")),
-                    )
-                )
-            if int(pending or 0) >= pending_limit:
-                raise SessionUploadQueueFullError(
-                    f"当前会话排队中的附件已达上限（{pending_limit}），"
-                    "请等待处理完成后再上传"
-                )
 
         # 3) 存 MinIO 原件（权威长期存储，worker 从此下载）
         ext = Path(filename).suffix.lstrip(".").lower()

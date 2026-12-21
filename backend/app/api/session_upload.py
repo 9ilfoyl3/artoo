@@ -292,6 +292,9 @@ async def upload_session_file(
     """
     # 归属校验：会话存在 + 仅本人；非本人统一 404（存在性非泄露，Req 1.11）
     await _verify_session_owner(db, session_id, identity)
+    # Authorization is a short read. Do not keep its transaction open while
+    # reading the uploaded file or performing MinIO I/O below.
+    await db.commit()
 
     # 文件名校验（去首尾空格 / 长度 / 禁止字符 / 保留名）
     raw_name = file.filename or "unknown"

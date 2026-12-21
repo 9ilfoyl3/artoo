@@ -524,6 +524,9 @@ async def upload_document(
     """上传文档（multipart/form-data），支持指定文件夹"""
     # 先校验对该 KB 的写权限（跨租户404 / 无写权403）
     kb = await _authorize_kb_access(db, identity, kb_id, KbAccessEnum.WRITE)
+    # Authorization is only a short read. End the transaction before reading the
+    # request body, hashing, and object-storage I/O.
+    await db.commit()
 
     # 校验文件名
     filename = file.filename or "unknown"
@@ -567,8 +570,12 @@ async def upload_document(
         )
     )
     existing_doc = existing.scalar_one_or_none()
+    # The duplicate lookup starts a new read transaction; close it before the
+    # MinIO write so the pool connection is not pinned across storage latency.
+    await db.commit()
     if existing_doc is not None:
         location = await _describe_doc_location(db, existing_doc.folder_id)
+        await db.commit()
         return DocumentResponse(
             id=existing_doc.id,
             kb_id=existing_doc.kb_id,
@@ -608,6 +615,7 @@ async def upload_document(
         await db.refresh(doc)
         await db.commit()
     except Exception:
+        await db.rollback()
         await _safe_remove_objects([object_key])
         raise
 
@@ -669,6 +677,7 @@ async def import_document_from_url(
 
     # 写权限校验（跨租户404 / 无写权403），与上传一致。
     kb = await _authorize_kb_access(db, identity, kb_id, KbAccessEnum.WRITE)
+    await db.commit()
 
     # 抓取并提取正文（失败转 422，detail 为明确中文原因）。
     try:
@@ -710,8 +719,10 @@ async def import_document_from_url(
         )
     )
     existing_doc = existing.scalar_one_or_none()
+    await db.commit()
     if existing_doc is not None:
         location = await _describe_doc_location(db, existing_doc.folder_id)
+        await db.commit()
         return DocumentResponse(
             id=existing_doc.id,
             kb_id=existing_doc.kb_id,
@@ -747,6 +758,7 @@ async def import_document_from_url(
         await db.refresh(doc)
         await db.commit()
     except Exception:
+        await db.rollback()
         await _safe_remove_objects([object_key])
         raise
 
@@ -1363,6 +1375,7 @@ async def upload_folder(
 
     # 校验对该 KB 的写权限
     kb = await _authorize_kb_access(db, identity, kb_id, KbAccessEnum.WRITE)
+    await db.commit()
 
     # 解析路径列表
     try:
@@ -1431,6 +1444,10 @@ async def upload_folder(
             created_folders.append(folder_path)
 
     await db.flush()
+    # Persist the folder plan before per-file storage I/O. Each file then uses
+    # a short read/write transaction rather than pinning one connection for the
+    # whole multipart batch.
+    await db.commit()
 
     # 3. 逐个处理文件
     import hashlib
@@ -1492,6 +1509,7 @@ async def upload_folder(
                 )
             )
             existing_doc = existing.scalar_one_or_none()
+            await db.commit()
             if existing_doc is not None or file_hash in seen_hashes:
                 skipped_count += 1
                 if existing_doc is not None:
@@ -1505,6 +1523,7 @@ async def upload_folder(
                     status="skipped",
                     message=msg,
                 ))
+                await db.commit()
                 continue
 
             # 保存文件到 MinIO（权威存储）
@@ -1557,6 +1576,7 @@ async def upload_folder(
                 status="uploaded",
             ))
         except Exception as e:
+            await db.rollback()
             logger.error("文件 %s 上传失败: %s", rel_path, e)
             # 一致性补偿：MinIO 已写入但后续失败时删除孤儿对象（put 之后才失败的情况）
             if object_key is not None:

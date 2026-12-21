@@ -31,7 +31,7 @@ x-logging: &default-logging
 #
 # 语义提醒：mem_limit 是**硬上限**，超限触发容器内 OOM Kill（进程被杀 + restart），
 # 不是软限流。因此每项都留了 2~6 倍于当前实测占用的余量：宁可被限制，不可拖垮整机。
-# 上限之和（约 35.5G）故意大于可用内存（42G）——上限是天花板不是预留，
+# 上限之和（约 38.5G）故意大于可用内存（42G）——上限是天花板不是预留，
 # 真实占用约 7G；这样既拦住单点跑飞，又不浪费容量。
 services:
   # ============ 中间件（profile: infra）============
@@ -122,14 +122,18 @@ services:
     container_name: arag-postgres
     image: postgres:16-alpine
     profiles: ["infra"]
-    # 抬高最大连接数：每个 backend/worker 进程一个连接池（pool 10 + overflow 20 = 上限 30）。
-    # BACKEND_WORKERS=2 + 1 worker ≈ 峰值 90 连接，默认 100 余量过窄，设 200 留足。
+    # 每个 backend/worker/session-worker 进程一个连接池。默认 pool 10 + overflow 20，
+    # 4 个进程最坏 120 连接；Postgres 250 连接仍为迁移、监控和运维保留充足余量。
     command:
       - "postgres"
       - "-c"
-      - "max_connections=200"
+      - "max_connections=250"
       - "-c"
       - "shared_buffers=512MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "maintenance_work_mem=256MB"
     environment:
       POSTGRES_DB: artoo
       POSTGRES_USER: postgres
@@ -147,9 +151,11 @@ services:
       # 首次初始化 data 目录 / 崩溃恢复重放 WAL 期间不接受连接
       start_period: 30s
     logging: *default-logging
-    # shared_buffers 512M + work_mem 4M × 最多 200 连接 + 维护内存，3G 有余量
-    mem_limit: 3g
-    mem_reservation: 768m
+    # max_connections=250：约 250 × 连接私有内存 + shared_buffers 512M
+    # + 排序/哈希 work_mem 与 autovacuum 余量。6G 硬上限、1.5G 软预留，
+    # 避免高并发连接触发容器级 OOM，同时不无限挤压同机其他服务。
+    mem_limit: 6g
+    mem_reservation: 1536m
     restart: unless-stopped
 
   redis:

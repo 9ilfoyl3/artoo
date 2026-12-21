@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state.
+2026-12-14-upload-transaction-boundaries.md: f3f0361f86b2c62e9f5d6d719c2505fbf55bbd51
+2026-12-14-upload-transaction-boundaries.zh.md: 4b1e1615768db5f25f1d458fffd009c7fd2a56b8
