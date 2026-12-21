@@ -2,5 +2,5 @@
 # last confirmed-consistent state. Both languages carry equal authority; after
 # editing either side, bring the other along and re-record both hashes with:
 #   git hash-object .agents/notes/implemented/architecture/2026-12-21-spreadsheet-ingestion-hardening.md .agents/notes/implemented/architecture/2026-12-21-spreadsheet-ingestion-hardening.zh.md
-2026-12-21-spreadsheet-ingestion-hardening.md: 5a3697de4de395b97807c4865bdce8a5a6846279
-2026-12-21-spreadsheet-ingestion-hardening.zh.md: 41c929f22ddaefcddd620376c41e8ace4cc734f1
+2026-12-21-spreadsheet-ingestion-hardening.md: 5568d8d44d985eca6e1bff68a295446a02589b12
+2026-12-21-spreadsheet-ingestion-hardening.zh.md: 74c721a8e8afabc64f5c1387e0381069063c9beb

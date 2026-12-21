@@ -407,6 +407,37 @@ def test_large_xlsx_zip_directory_is_read_from_file_tail(tmp_path):
     assert "A" in result.content
 
 
+def test_style_only_rows_beyond_used_range_are_skipped(tmp_path, monkeypatch):
+    path = _write_xlsx(tmp_path, [["名称", "数量"], ["A", 1]])
+
+    def mutate(files: dict[str, bytes]) -> None:
+        sheet = files["xl/worksheets/sheet1.xml"].decode()
+        sheet = re.sub(
+            r'<dimension ref="[^"]+"/>',
+            '<dimension ref="A1:Z100"/>',
+            sheet,
+            count=1,
+        )
+        style_rows = "".join(
+            f'<row r="{row}" spans="1:26"><c r="A{row}" s="0"/></row>'
+            for row in range(3, 101)
+        )
+        sheet = sheet.replace("</sheetData>", style_rows + "</sheetData>")
+        files["xl/worksheets/sheet1.xml"] = sheet.encode()
+
+    _mutate_xlsx(path, mutate)
+    monkeypatch.setattr(
+        excel_loader,
+        "get_settings",
+        lambda: _settings(excel_max_rows_per_sheet=10),
+    )
+
+    result = XlsxLoader().load(path)
+
+    assert result.metadata["row_count"] == 1
+    assert "| A | 1 |" in result.content
+
+
 def test_row_budget_returns_clear_processing_error(tmp_path, monkeypatch):
     path = _write_xlsx(tmp_path, [["名称", "数量"], ["A", 1], ["B", 2]])
     monkeypatch.setattr(

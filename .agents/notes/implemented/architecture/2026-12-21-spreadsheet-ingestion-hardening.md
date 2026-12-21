@@ -24,6 +24,16 @@ tail, including files larger than the 64 KiB search window. Common packaging
 defects are repaired into a
 temporary copy: misplaced shared strings, phantom shared-string references,
 invalid validation ranges, and malformed style fills.
+Archive defaults retain WeKnora's 8192 entries, 4 MiB central directory,
+256 MiB total expanded data, and 128 MiB converted output. Artoo raises the
+per-entry default to 128 MiB because it streams worksheets instead of
+materializing the whole sheet, while the total expanded-data limit remains
+unchanged. Validation checks both declared sizes and actual decompression,
+probing one byte beyond each declared entry size. Before openpyxl streams rows,
+a streaming OOXML scan derives the last
+row and column that actually contain a value, formula, inline string, or merged
+range. Style-only rows outside that effective range are not visited, which
+handles files formatted across an entire Excel column.
 
 Native readers stream rows. `openpyxl` uses `read_only` mode and `xlrd` reads
 legacy BIFF. Both normalize text, numbers, dates, booleans, errors, and common
@@ -121,6 +131,12 @@ The loader tests also block `xlrd` imports to verify that XLSX succeeds without
 it and that native XLS failure is explicit when fallback is disabled.
 Regression cases cover a large XLSX whose ZIP end directory is beyond the
 first 64 KiB and a WPS-style OLE XLS containing an embedded ZIP signature.
+Another regression adds style-only rows beyond the used range to verify that
+effective dimensions and row budgets use real content rather than the inflated
+worksheet dimension.
+Archive tests pin the retained WeKnora bounds and 128 MiB streaming entry
+default, and verify that a ZIP central directory underreporting an entry size
+is rejected.
 
 Existing empty-document, session-upload, and document-loader tests continue to
 run against their unchanged paths.

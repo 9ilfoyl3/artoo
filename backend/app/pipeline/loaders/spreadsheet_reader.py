@@ -6,11 +6,12 @@ import posixpath
 import re
 import zipfile
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 
 from openpyxl import load_workbook
 from openpyxl.utils.cell import range_boundaries
@@ -43,6 +44,13 @@ class ReaderStats:
     formula_without_cache: int = 0
     merged_cells_expanded: int = 0
     merged_ranges_skipped: int = 0
+
+
+@dataclass
+class SheetMetadata:
+    max_row: int = 0
+    max_col: int = 0
+    merge_ranges: list[CellRange] = field(default_factory=list)
 
 
 _EMPTY_CELL = SpreadsheetCell(None, "", "empty")
@@ -243,31 +251,66 @@ def _sheet_xml_targets(archive: zipfile.ZipFile) -> dict[str, str]:
     return targets
 
 
-def extract_xlsx_merge_ranges(file_path: str) -> dict[str, list[CellRange]]:
-    """直接从 OOXML 读取合并区域，避免为样式/合并加载完整工作簿。"""
-    result: dict[str, list[CellRange]] = {}
+def _cell_reference_coordinates(ref: str) -> tuple[int, int]:
+    col = 0
+    row = 0
+    for char in ref:
+        if "A" <= char.upper() <= "Z":
+            col = col * 26 + ord(char.upper()) - ord("A") + 1
+        elif char.isdigit():
+            row = row * 10 + ord(char) - ord("0")
+    return row, col
+
+
+def _scan_sheet_xml(stream) -> SheetMetadata:
+    metadata = SheetMetadata()
+    current_row = 0
+    current_col = 0
+
+    def start_element(name: str, attrs: dict[str, str]) -> None:
+        nonlocal current_row, current_col
+        local = name.rsplit(":", 1)[-1]
+        if local == "c":
+            current_row, current_col = _cell_reference_coordinates(
+                attrs.get("r", "")
+            )
+        elif local in ("v", "is", "f"):
+            metadata.max_row = max(metadata.max_row, current_row)
+            metadata.max_col = max(metadata.max_col, current_col)
+        elif local == "mergeCell":
+            ref = attrs.get("ref")
+            if ref:
+                try:
+                    min_col, min_row, max_col, max_row = range_boundaries(ref)
+                    metadata.merge_ranges.append(
+                        CellRange(min_row, min_col, max_row, max_col)
+                    )
+                except (TypeError, ValueError):
+                    pass
+
+    parser = expat.ParserCreate()
+    parser.StartElementHandler = start_element
+    while chunk := stream.read(1024 * 1024):
+        parser.Parse(chunk, False)
+    parser.Parse(b"", True)
+    for merge_range in metadata.merge_ranges:
+        metadata.max_row = max(metadata.max_row, merge_range.max_row)
+        metadata.max_col = max(metadata.max_col, merge_range.max_col)
+    return metadata
+
+
+def extract_xlsx_sheet_metadata(file_path: str) -> dict[str, SheetMetadata]:
+    """流式读取有效数据范围和合并区域，跳过整列格式造成的空样式行。"""
+    result: dict[str, SheetMetadata] = {}
     with zipfile.ZipFile(file_path) as archive:
         targets = _sheet_xml_targets(archive)
         for sheet_name, target in targets.items():
-            ranges: list[CellRange] = []
             try:
                 stream = archive.open(target)
             except KeyError:
                 continue
             with stream:
-                for _, element in ET.iterparse(stream, events=("end",)):
-                    if _local_name(element.tag) == "mergeCell":
-                        ref = element.attrib.get("ref")
-                        if ref:
-                            try:
-                                min_col, min_row, max_col, max_row = range_boundaries(ref)
-                                ranges.append(
-                                    CellRange(min_row, min_col, max_row, max_col)
-                                )
-                            except (TypeError, ValueError):
-                                pass
-                    element.clear()
-            result[sheet_name] = ranges
+                result[sheet_name] = _scan_sheet_xml(stream)
     return result
 
 
@@ -352,7 +395,7 @@ class OpenpyxlSpreadsheetReader:
         except Exception:
             self._value_workbook.close()
             raise
-        self._merge_ranges = extract_xlsx_merge_ranges(file_path)
+        self._sheet_metadata = extract_xlsx_sheet_metadata(file_path)
         self.stats = ReaderStats()
         self.sheet_names = list(self._value_workbook.sheetnames)
 
@@ -363,13 +406,16 @@ class OpenpyxlSpreadsheetReader:
     def iter_rows(self, sheet_name: str) -> Iterator[tuple[int, list[SpreadsheetCell]]]:
         value_sheet = self._value_workbook[sheet_name]
         formula_sheet = self._formula_workbook[sheet_name]
+        metadata = self._sheet_metadata.get(sheet_name, SheetMetadata())
+        max_row = metadata.max_row or None
+        max_col = metadata.max_col or None
         expander = _MergeExpander(
-            self._merge_ranges.get(sheet_name, []),
+            metadata.merge_ranges,
             self._settings,
             self.stats,
         )
-        value_rows = value_sheet.iter_rows()
-        formula_rows = formula_sheet.iter_rows()
+        value_rows = value_sheet.iter_rows(max_row=max_row, max_col=max_col)
+        formula_rows = formula_sheet.iter_rows(max_row=max_row, max_col=max_col)
         for row_number, (value_row, formula_row) in enumerate(
             zip(value_rows, formula_rows), start=1
         ):
