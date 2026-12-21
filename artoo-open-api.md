@@ -303,7 +303,7 @@ curl -X PUT $BASE/api/knowledge-bases/<kb_id>/visibility \
 
 `POST /api/knowledge-bases/{kb_id}/documents/upload`（multipart）
 
-表单字段：`file`（必填）、`folder_id`（可选，query 或 form）。支持类型：`pdf, docx, xlsx, pptx, csv, txt, md, jpg, jpeg, png, mp3, wav, m4a, flac, ogg`。
+表单字段：`file`（必填）、`folder_id`（可选，query 或 form）。支持类型：`pdf, docx, xls, xlsx, pptx, csv, txt, md, jpg, jpeg, png, mp3, wav, m4a, flac, ogg`。
 
 ```bash
 curl -X POST "$BASE/api/knowledge-bases/<kb_id>/documents/upload" \
@@ -2800,3 +2800,15 @@ data: {"type":"message_saved","message_id":"msg_assistant_002"}
 - 旧历史可能只有 `{step, detail}`，新前端应以“是否存在 `type` 字段”区分新旧格式。
 - 旧历史可能没有 `llm_retry`、结构化 `error` 字段或 `references[].source_type`；缺失时按旧行为降级。
 - 非 Agent 模式仍使用 OpenAI 兼容 chunk，不包含上述 Agent 状态事件；两类 reducer 不应混用。
+
+### 2026-12-21：支持旧版 Excel（`.xls`）上传与解析
+
+知识库上传接口 `POST /api/knowledge-bases/{kb_id}/documents/upload` 与会话文件上传接口 `POST /api/sessions/{session_id}/files` 的文件类型白名单新增 `.xls`。服务端按内容识别真实 XLS/XLSX 容器，并在有界资源内完成兼容修复、语义归一化和结构化分块。
+
+- 浏览器上传入口与后端接口均接受 `.xls`，无需改名或预先转换成 `.xlsx`。
+- 原件接口对 `.xls` 返回 `application/vnd.ms-excel`，现有在线预览能力可识别该类型。
+- XLS/XLSX 支持常见 XLSX 包装修复、合并单元格上下文、百分比显示文本、日期统一格式和缺缓存公式计数；公式不会在服务端重新计算。
+- 表头默认保守自动识别。判断不确定时首行保留为数据并使用 `A/B/C` 列名；`EXCEL_HEADER_MODE=first_row` 可恢复“首行强制作为表头”的行为，`none` 可关闭表头识别。
+- 每个子块携带工作表名、行号、表头行和表头模式，写入 chunk metadata 的 `spreadsheet` 对象。父块保留多行上下文，子块保留表头加单行；会话临时文件仍只保存父子内容，不持久化该定位元数据。
+- ZIP 展开、工作表、行、单元格、字符、合并区域和解析时间均有上限；超限返回明确的文档处理失败，不静默截断。LibreOffice 回退仅用于仍可识别为 XLS/XLSX 的非标准文件，`.et` 不在支持范围内。
+- 兼容性：上传请求和响应结构不变，但 `.xlsx` 的解析文本、父子块划分和 chunk metadata 会发生变化。依赖旧表头或旧分块形态的业务系统应先验证并重建索引；需要保留旧表头语义时可设置 `EXCEL_HEADER_MODE=first_row`。

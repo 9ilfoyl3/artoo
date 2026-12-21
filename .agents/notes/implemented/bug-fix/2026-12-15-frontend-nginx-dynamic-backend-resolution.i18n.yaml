@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/bug-fix/2026-12-15-frontend-nginx-dynamic-backend-resolution.md .agents/notes/implemented/bug-fix/2026-12-15-frontend-nginx-dynamic-backend-resolution.zh.md
+2026-12-15-frontend-nginx-dynamic-backend-resolution.md: 47a59a8e397b7e6afa3aee7a4a432c7bdd4d98c1
+2026-12-15-frontend-nginx-dynamic-backend-resolution.zh.md: 2b2f199613436bcd8a4d8ece2c6059a5256086bc

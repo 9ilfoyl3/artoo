@@ -17,6 +17,20 @@ class EmbeddedImage:
 
 
 @dataclass
+class PreChunkGroup:
+    """Loader 生成的结构化父子块。
+
+    仅需要保留父块→子块映射和来源定位的 loader 使用此结构；CSV 等既有
+    ``pre_chunked`` 路径继续保持不变。
+    """
+
+    parent_text: str
+    child_texts: list[str]
+    parent_metadata: dict = field(default_factory=dict)
+    child_metadata: list[dict] = field(default_factory=list)
+
+
+@dataclass
 class LoadResult:
     """文档加载结果"""
     content: str          # 文档文本内容
@@ -27,6 +41,7 @@ class LoadResult:
     page_blocks: list[list[dict]] | None = None  # 按页文本块（含 bbox），用于 TextCleaner 去噪
     page_heights: list[float] = field(default_factory=list)  # 按页真实高度，供 bbox 去噪使用
     page_has_usable_text: list[bool] = field(default_factory=list)  # 按页文本层是否可信
+    pre_chunked_groups: list[PreChunkGroup] | None = None  # 结构化预切分（当前仅 Excel）
 
 
 class BaseLoader(ABC):
@@ -43,7 +58,7 @@ AUDIO_TYPES = {"mp3", "wav", "m4a", "flac", "ogg"}
 
 # 支持的文件类型
 SUPPORTED_TYPES = {
-    "md", "txt", "pdf", "doc", "docx", "xlsx", "pptx", "csv", "jpg", "jpeg", "png",
+    "md", "txt", "pdf", "doc", "docx", "xls", "xlsx", "pptx", "csv", "jpg", "jpeg", "png",
 } | AUDIO_TYPES
 
 
@@ -86,6 +101,9 @@ def get_loader(file_type: str) -> BaseLoader:
     elif file_type == "xlsx":
         from app.pipeline.loaders.xlsx_loader import XlsxLoader
         return XlsxLoader()
+    elif file_type == "xls":
+        from app.pipeline.loaders.xls_loader import XlsLoader
+        return XlsLoader()
     elif file_type == "pptx":
         from app.pipeline.loaders.pptx_loader import PptxLoader
         return PptxLoader()

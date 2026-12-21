@@ -11,8 +11,8 @@ import TaskList, { type TaskListItem } from '@/components/chat/TaskList'
 import type { AgentPresetItem, SessionFileResponse } from '@/lib/api'
 
 /** 会话上传支持的文件类型（与后端 _ALLOWED_EXTENSIONS 一致）。 */
-const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.xlsx,.pptx,.csv,.txt,.md,.jpg,.jpeg,.png,.mp3,.wav,.m4a,.flac,.ogg'
-const UPLOAD_ACCEPT_LABEL = 'pdf、doc、docx、xlsx、pptx、csv、txt、md、jpg、jpeg、png、mp3、wav、m4a、flac、ogg'
+const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.pptx,.csv,.txt,.md,.jpg,.jpeg,.png,.mp3,.wav,.m4a,.flac,.ogg'
+const UPLOAD_ACCEPT_LABEL = 'pdf、doc、docx、xls、xlsx、pptx、csv、txt、md、jpg、jpeg、png、mp3、wav、m4a、flac、ogg'
 
 interface KnowledgeBaseItem {
   id: string

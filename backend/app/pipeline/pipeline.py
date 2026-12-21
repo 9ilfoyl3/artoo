@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 
 from app.config import get_settings
 from app.models.manager import ModelManager
@@ -38,7 +38,7 @@ from app.pipeline.cleaner import (
     sanitize_text_for_storage,
     strip_data_uris,
 )
-from app.pipeline.loader import EmbeddedImage, LoadResult, get_loader
+from app.pipeline.loader import EmbeddedImage, LoadResult, PreChunkGroup, get_loader
 from app.pipeline.logging import PipelineLogger
 from app.pipeline.context_embedder import ContextualEmbedder
 from app.pipeline.metadata import ChunkMetadata, MetadataExtractor
@@ -172,6 +172,8 @@ class ProcessedDocument:
         doc_metadata: 文档级元数据（含 ``ocr_provider`` 等）；显式空文档带
             ``empty_content=True``，供会话入库区分合法空内容与切分异常。
         child_to_parent: 子→父反向索引（O(1) 查找，Index 阶段构造 parent_id 用）。
+        chunk_metadata_extras: 与子块一一对应的附加元数据；当前 Excel 用它保存
+            工作表和行号定位，其他文档默认空列表。
     """
 
     chunk_result: "ChunkResult"
@@ -180,6 +182,45 @@ class ProcessedDocument:
     embed_result: "EmbedResult"
     doc_metadata: dict
     child_to_parent: dict[int, int]
+    chunk_metadata_extras: list[dict] = field(default_factory=list)
+
+
+def build_structured_pre_chunks(
+    groups: list[PreChunkGroup],
+) -> tuple["ChunkResult", list[dict]]:
+    """把 Excel 等结构化 loader 产物转换为父子块与逐子块元数据。"""
+    from app.pipeline.chunker import ChunkResult
+
+    parent_chunks: list[str] = []
+    child_chunks: list[str] = []
+    parent_child_map: dict[int, list[int]] = {}
+    parent_metadata: list[dict] = []
+    metadata_extras: list[dict] = []
+    for group in groups:
+        parent_idx = len(parent_chunks)
+        parent_chunks.append(group.parent_text)
+        parent_metadata.append(dict(group.parent_metadata))
+        child_indices: list[int] = []
+        for child_idx, child_text in enumerate(group.child_texts):
+            child_indices.append(len(child_chunks))
+            child_chunks.append(child_text)
+            extra = (
+                group.child_metadata[child_idx]
+                if child_idx < len(group.child_metadata)
+                else {}
+            )
+            metadata_extras.append(dict(extra))
+        parent_child_map[parent_idx] = child_indices
+    return (
+        ChunkResult(
+            parent_chunks=parent_chunks,
+            child_chunks=child_chunks,
+            parent_child_map=parent_child_map,
+            parent_metadata=parent_metadata,
+            child_metadata=metadata_extras,
+        ),
+        metadata_extras,
+    )
 
 
 class DocumentPipeline:
@@ -574,7 +615,12 @@ class DocumentPipeline:
                 )
 
             # ─── 3. Chunk ───
-            if load_result.pre_chunked:
+            chunk_metadata_extras: list[dict] = []
+            if load_result.pre_chunked_groups is not None:
+                chunk_result, chunk_metadata_extras = build_structured_pre_chunks(
+                    load_result.pre_chunked_groups
+                )
+            elif load_result.pre_chunked:
                 from app.pipeline.chunker import ChunkResult as _ChunkResult
 
                 pre_chunks = load_result.pre_chunked
@@ -609,6 +655,10 @@ class DocumentPipeline:
                 child_size=guard_cfg.child_chunk_size,
                 overlap=guard_cfg.chunk_overlap,
             )
+            if chunk_result.child_metadata:
+                chunk_metadata_extras = [
+                    dict(metadata) for metadata in chunk_result.child_metadata
+                ]
 
             # 再兜底一次：pre_chunked loader 不会经过 final_content→chunker 路径，
             # enrichment 也可能重新引入控制字符。这里统一覆盖父块、子块和面包屑
@@ -731,6 +781,7 @@ class DocumentPipeline:
                 embed_result=embed_result,
                 doc_metadata=load_result.metadata,
                 child_to_parent=child_to_parent,
+                chunk_metadata_extras=chunk_metadata_extras,
             )
         finally:
             # 清理图片临时目录：本方法在两条路径下都需兜底清理图片临时目录。
@@ -957,6 +1008,10 @@ class DocumentPipeline:
                     # 构造 chunk_metadata JSON
                     meta = metadata_list[child_idx]
                     chunk_metadata_dict = asdict(meta)
+                    if child_idx < len(processed.chunk_metadata_extras):
+                        chunk_metadata_dict.update(
+                            processed.chunk_metadata_extras[child_idx]
+                        )
 
                     child_chunks.append(
                         Chunk(

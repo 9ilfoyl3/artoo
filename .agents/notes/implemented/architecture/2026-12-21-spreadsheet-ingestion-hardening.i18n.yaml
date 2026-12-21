@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/architecture/2026-12-21-spreadsheet-ingestion-hardening.md .agents/notes/implemented/architecture/2026-12-21-spreadsheet-ingestion-hardening.zh.md
+2026-12-21-spreadsheet-ingestion-hardening.md: 5a3697de4de395b97807c4865bdce8a5a6846279
+2026-12-21-spreadsheet-ingestion-hardening.zh.md: 41c929f22ddaefcddd620376c41e8ace4cc734f1

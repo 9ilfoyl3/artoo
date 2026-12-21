@@ -64,7 +64,9 @@ class ChunkerRouter:
     由 :class:`~app.pipeline.chunker.HierarchicalChunker`（即 ``naive``）承载。
 
     因此本路由只区分两类：
-    - ``csv``/``xlsx``：loader 已做结构化预切分，交给 ``table`` 专用处理；
+    - ``csv``：loader 已做表格预切分，交给 ``table`` 专用处理；
+    - ``xls``/``xlsx``：正常由 Excel loader 生成结构化父子块并直接进入流水线；
+      保留 ``table`` 路由作为无结构化产物时的兼容回退；
     - 其它一切：统一交给结构感知的 ``naive``，由其内部 profiler 自动选择
       heading / heuristic / legacy 策略，并受绝对大小护栏保护。
 
@@ -76,13 +78,14 @@ class ChunkerRouter:
     def select(cls, file_type: str, content: str) -> str:
         """返回 chunker 类型名称。
 
-        - csv/xlsx → table（结构化表格，loader 预切分）
+        - csv → table（结构化表格，loader 预切分）
+        - xls/xlsx → table（仅无结构化产物时的兼容回退）
         - 其它一律 → naive（结构感知切分，内部自动选择策略 + 大小护栏）
 
         Args:
             file_type: 文件扩展名（小写，无点）
             content: 文档文本内容（保留入参以兼容调用方签名，当前不参与判定）
         """
-        if file_type in ("csv", "xlsx"):
+        if file_type in ("csv", "xls", "xlsx"):
             return "table"
         return "naive"
