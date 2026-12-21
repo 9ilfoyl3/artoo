@@ -24,6 +24,8 @@ Status: implemented
 
 PostgreSQL 每进程连接预算恢复为 `10+20`。Compose 将 `max_connections` 提高到 250，并给 PostgreSQL 6G 硬内存上限和 1.5G 软预留；默认一个 API 容器加两个 Worker 的部署仍保留约 130 个连接余量。
 
+`backend/benchmarks/service_concurrency.py` 可绕过 Artoo 侧限流，直接以阶梯并发探测 Embedding 或 OCR 服务，输出最高稳定并发及 75% 推荐值，供运维据此设定 `PIPELINE_EMBED_CONCURRENCY`、`SESSION_UPLOAD_EMBED_CONCURRENCY` 和 `PIPELINE_OCR_CONCURRENCY`。
+
 ## Alternatives considered
 
 **保留 Redis 全局/租户上传闸门。** 已否决，因为它增加跨进程租约状态、配置、降级逻辑和用户可见 429，而短事务已经显著降低原始风险。
@@ -43,3 +45,5 @@ API 仍受有界数据库连接池、短事务、前端并发、对象存储容�
 回归覆盖会话文件读取前事务已结束，并保持既有会话上传和入队行为。原 Redis 准入测试和文档随闸门一起删除。聚焦的事务和会话上传回归集通过 18 项。完整后端套件通过 924 项，另有 `test_kb_list_count_filter.py` 中 3 个既有 `client` fixture setup 错误。
 
 真实 API 验证由同一用户并发提交 10 个会话附件，全部返回 `202`，耗时约 0.718 秒，没有出现上传准入繁忙响应。
+
+在 `backend/` 下执行 `python -m benchmarks.service_concurrency --help` 可确认压测 CLI 可加载；实际测量需针对真实 Embedding 或 OCR 服务运行。

@@ -37,6 +37,12 @@ The PostgreSQL budget is restored to `10+20` per process. Compose raises
 1.5 GB soft reservation, leaving roughly 130 connections of headroom for the
 default one API-container, two-worker deployment.
 
+`backend/benchmarks/service_concurrency.py` probes an Embedding or OCR service
+directly at stepped concurrency levels, outside Artoo throttles, and reports
+the highest stable level plus a 75% recommendation. Operators use it to size
+`PIPELINE_EMBED_CONCURRENCY`, `SESSION_UPLOAD_EMBED_CONCURRENCY`, and
+`PIPELINE_OCR_CONCURRENCY` against the real model service.
+
 ## Alternatives considered
 
 **Keep the Redis global/per-tenant upload gate.** Rejected because it adds
@@ -75,3 +81,7 @@ tests with the three pre-existing `client` fixture setup errors.
 Real API validation submitted ten session attachments concurrently for one
 user; all ten returned `202` in about 0.718 seconds, with no admission-busy
 response.
+
+The benchmark CLI loads with `python -m benchmarks.service_concurrency --help`
+from `backend/`; real measurements run against a live Embedding or OCR
+endpoint.
