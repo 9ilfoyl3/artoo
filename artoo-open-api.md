@@ -303,7 +303,12 @@ curl -X PUT $BASE/api/knowledge-bases/<kb_id>/visibility \
 
 `POST /api/knowledge-bases/{kb_id}/documents/upload`（multipart）
 
-表单字段：`file`（必填）、`folder_id`（可选，query 或 form）。支持类型：`pdf, docx, xls, xlsx, pptx, csv, txt, md, jpg, jpeg, png, mp3, wav, m4a, flac, ogg`。
+表单字段：`file`（必填）、`folder_id`（可选，query 或 form）。
+
+上传接口接受的文件类型：`pdf, doc, docx, xls, xlsx, pptx, csv, txt, md, odt, ods, odp, odg, html, htm, mhtml, epub, ofd, jpg, jpeg, png, mp3, wav, m4a, flac, ogg`。扩展名大小写不敏感；能否完成解析取决于下文说明的服务配置。
+
+- `pdf, doc, docx, xls, xlsx, pptx, csv, txt, md, jpg, jpeg, png` 由 Artoo 内置解析链处理。`.doc` 需要部署环境安装 LibreOffice（默认后端镜像已包含），否则解析失败并提示另存为 `.docx`。
+- `odt, ods, odp, odg, html, htm, mhtml, epub, ofd` 依赖配置为默认的文档解析型 OCR Provider（当前为 AnyOCR）；未配置或 Provider 不支持对应输入时，文件能通过上传校验，但后台解析会失败。`mp3, wav, m4a, flac, ogg` 依赖 ASR 服务。
 
 ```bash
 curl -X POST "$BASE/api/knowledge-bases/<kb_id>/documents/upload" \
@@ -1552,7 +1557,7 @@ curl -N -X POST $BASE/v1/chat/completions \
 
 ### 8.1 上传会话文件（秒回，异步建索引）
 
-`POST /api/sessions/{session_id}/files`（multipart，`file`）
+`POST /api/sessions/{session_id}/files`（multipart，`file`）。接受与 4.1 相同的文件类型白名单，解析前提（LibreOffice、文档解析型 OCR Provider、ASR）也相同。
 
 ```bash
 curl -X POST $BASE/api/sessions/<session_id>/files \
@@ -2812,3 +2817,12 @@ data: {"type":"message_saved","message_id":"msg_assistant_002"}
 - 每个子块携带工作表名、行号、表头行和表头模式，写入 chunk metadata 的 `spreadsheet` 对象。父块保留多行上下文，子块保留表头加单行；会话临时文件仍只保存父子内容，不持久化该定位元数据。
 - ZIP 展开、工作表、行、单元格、字符、合并区域和解析时间均有上限；超限返回明确的文档处理失败，不静默截断。LibreOffice 回退仅用于仍可识别为 XLS/XLSX 的非标准文件，`.et` 不在支持范围内。
 - 兼容性：上传请求和响应结构不变，但 `.xlsx` 的解析文本、父子块划分和 chunk metadata 会发生变化。依赖旧表头或旧分块形态的业务系统应先验证并重建索引；需要保留旧表头语义时可设置 `EXCEL_HEADER_MODE=first_row`。
+
+### 2026-12-25：补齐上传格式清单并说明解析前提
+
+知识库文档上传（4.1）与会话文件上传（8.1）共用后端 `_ALLOWED_EXTENSIONS` 白名单。Open API 手册此前漏列了后端已支持的 `.doc`，也没有列出当前分支接入的文档解析型 OCR 格式。
+
+- 白名单补齐为 `pdf, doc, docx, xls, xlsx, pptx, csv, txt, md, odt, ods, odp, odg, html, htm, mhtml, epub, ofd, jpg, jpeg, png, mp3, wav, m4a, flac, ogg`；扩展名大小写不敏感。
+- `.doc` 一直由 `DocLoader` 经 LibreOffice 转换后走 DOCX 解析链；默认后端镜像已安装 LibreOffice，自建环境需自行安装。
+- `odt, ods, odp, odg, html, htm, mhtml, epub, ofd` 由 `DocumentOCRLoader` 交给配置为默认的文档解析型 OCR Provider（当前为 AnyOCR）。它们是“允许上传”的格式，不是离线可解析格式：未配置该 Provider 或 Provider 不支持时，后台处理会失败（文档状态 `failed`、会话文件 `error_message`），而不是在上传时返回 `400`。
+- 兼容性：上传请求、响应结构和错误码不变；已有调用方若此前因手册未列而绕开这些格式，现在可按上述前提使用。音频格式仍依赖 ASR 服务；实际支持范围以服务端错误响应和部署配置为准。

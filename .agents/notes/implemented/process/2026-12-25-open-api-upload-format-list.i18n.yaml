@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/process/2026-12-25-open-api-upload-format-list.md .agents/notes/implemented/process/2026-12-25-open-api-upload-format-list.zh.md
+2026-12-25-open-api-upload-format-list.md: 8ceea44ee8cb69f8475a8a8678236fcb28f642c2
+2026-12-25-open-api-upload-format-list.zh.md: e689f4e641d85da5452afee7dfe3e8f983c0579c
