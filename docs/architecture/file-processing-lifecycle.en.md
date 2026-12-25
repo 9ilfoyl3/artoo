@@ -570,12 +570,26 @@ Loaders may emit page structure, pre-chunked content, and temporary images. Temp
 
 OCR is conditional:
 
+- Upload admission and parseability are separate contracts. The shared `_ALLOWED_EXTENSIONS` whitelist admits legacy `.doc`, OpenDocument (`odt`, `ods`, `odp`, `odg`), `html`, `htm`, `mhtml`, `epub`, and `ofd` for asynchronous processing. A successful upload only means the request passed admission.
+- `DocLoader` converts `.doc` with LibreOffice and reuses DOCX extraction; deployments without `soffice` fail the document with an actionable error instead of rejecting the upload.
+- The document formats other than `.doc` above use `DocumentOCRLoader` and reach ingestion only through a configured document-capable OCR provider. With AnyOCR as the default provider, the original document is sent once as `INPUT_DOCUMENT`; without such a provider, ingestion fails in the background. These formats are not parsed by a local fallback.
 - Do not OCR a full-page background when the PDF page already has trustworthy text.
 - Selectively OCR PDF pages without usable text that contain images.
 - OCR the whole document when text is too short or the hidden layer is fragmented.
 - OCR ordinary embedded images concurrently, deduplicate by content hash, and merge by page.
 - DOCX image pages use full-page snapshots to replace, not append, the text layer.
 - Use a configured fallback provider on primary failure. A single page may degrade to empty; all pages failing raises an error.
+
+Providers are configured behind the OCR registry. Remote HTTP providers receive
+the file in the form they declare: whole-file providers accept PDFs directly,
+while image-only providers have PDF pages rendered before recognition. The
+`anyocr` provider uses the AnyOCR/MinerU public v1 Tasks lifecycle: create a
+multipart task, poll for completion, then read Markdown from the task result or
+the returned output file. Its `tier` and `ocr_mode` settings are passed through
+explicitly; unsupported or unpublished quality tiers are server errors and are
+never silently downgraded. It is page-aligned: PDF page selections use the
+contract's `page_range` parameter, and an original document is submitted once
+rather than as one job per image.
 
 ### 8.5 Cleaning and Storage Hygiene
 

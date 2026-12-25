@@ -324,11 +324,12 @@ class DocumentPipeline:
             raise ValueError(f"非法的 source_kind: {source_kind!r}（仅支持 'kb' / 'session'）")
 
         ext = Path(file_path).suffix.lstrip(".")
-        loader = get_loader(ext)
-
-        # ─── 1. Load ───
-        # loader.load 是同步 CPU 密集调用（PDF/docx 解析等），丢线程池避免独占事件循环。
-        load_result = await asyncio.to_thread(loader.load, file_path)
+        native_ocr = await self._recognize_native_document(file_path, ext)
+        if native_ocr is not None:
+            load_result = native_ocr
+        else:
+            loader = get_loader(ext)
+            load_result = await asyncio.to_thread(loader.load, file_path)
         images_to_cleanup = load_result.images
         try:
             # ─── 2. 音频 ASR 转写（音频文件走语音识别链路） ───
@@ -361,7 +362,7 @@ class DocumentPipeline:
             stripped_content = load_result.content.strip()
             selective_ocr_applied = False
 
-            if not is_audio and self.ocr_manager:
+            if not is_audio and self.ocr_manager and self._should_use_ocr(ext):
                 pdf_ocr_pages = _pdf_pages_requiring_ocr(load_result, ext)
                 if pdf_ocr_pages:
                     logger.info(
@@ -437,6 +438,7 @@ class DocumentPipeline:
                 needs_ocr = (
                     not is_audio
                     and self.ocr_manager
+                    and self._should_use_ocr(ext)
                     and not has_page_snapshots
                     and (
                         not stripped_content
@@ -457,6 +459,7 @@ class DocumentPipeline:
                     ocr_result = await self.ocr_manager.recognize_document(file_path)
                     ocr_text = ocr_result.full_text.strip()
                     if ocr_text:
+                        page_texts = self._ocr_page_texts(ocr_result, load_result)
                         load_result = LoadResult(
                             content=ocr_result.full_text,
                             metadata={
@@ -464,6 +467,7 @@ class DocumentPipeline:
                                 "ocr_provider": ocr_result.provider_name,
                             },
                             images=[],
+                            page_texts=page_texts,
                         )
                     elif stripped_content:
                         logger.warning(
@@ -491,7 +495,9 @@ class DocumentPipeline:
                 # 嵌入图片 OCR：与 process() 路径一致（按页插入），
                 # 但 _process_embedded_images 仅把 doc_id 用作日志，无 Document 表副作用。
                 final_content = await self._process_embedded_images(
-                    load_result, doc_id=incoming_doc_id or source_id
+                    load_result,
+                    doc_id=incoming_doc_id or source_id,
+                    source_path=file_path,
                 )
             elif load_result.images and not self.ocr_manager:
                 logger.warning(
@@ -534,6 +540,7 @@ class DocumentPipeline:
             if (
                 (not cleaned_stripped or len(cleaned_stripped) < 10)
                 and self.ocr_manager
+                and self._should_use_ocr(ext)
                 and not needs_ocr
                 and not _has_page_snapshots(load_result)
                 and not is_audio
@@ -542,6 +549,7 @@ class DocumentPipeline:
                 ocr_text = ocr_result.full_text.strip()
                 if ocr_text:
                     final_content = ocr_result.full_text
+                    page_texts = self._ocr_page_texts(ocr_result, load_result)
                     load_result = LoadResult(
                         content=final_content,
                         metadata={
@@ -549,6 +557,7 @@ class DocumentPipeline:
                             "ocr_provider": ocr_result.provider_name,
                         },
                         images=[],
+                        page_texts=page_texts,
                     )
                 else:
                     logger.warning(
@@ -1464,7 +1473,7 @@ class DocumentPipeline:
         return EmbedResult(dense_vectors=all_dense, sparse_vectors=all_sparse)
 
     async def _process_embedded_images(
-        self, load_result: LoadResult, doc_id: str
+        self, load_result: LoadResult, doc_id: str, source_path: str = ""
     ) -> str:
         """处理嵌入图片，并对整页快照执行替换式 OCR。
 
@@ -1487,6 +1496,14 @@ class DocumentPipeline:
         if page_snapshots:
             return await self._process_page_snapshots(
                 load_result, page_snapshots, doc_id
+            )
+
+        provider = self._default_ocr_provider()
+        if provider is not None and getattr(
+            provider.capability, "page_aligned", False
+        ):
+            return await self._process_document_with_ocr(
+                load_result, doc_id, source_path
             )
 
         images = [
@@ -1555,6 +1572,75 @@ class DocumentPipeline:
         )
 
         return final_content
+
+    def _should_use_ocr(self, file_type: str) -> bool:
+        """Native text classes stay on loader output; OCR is for page inputs."""
+        if file_type.lower().strip(".") in {"txt", "md"}:
+            return False
+        return True
+
+    def _default_ocr_provider(self):
+        return getattr(self.ocr_manager, "default_provider", None)
+
+    async def _recognize_native_document(
+        self, file_path: str, file_type: str
+    ) -> LoadResult | None:
+        """Use a document-capable OCR provider as the primary native parser."""
+        provider = self._default_ocr_provider()
+        if provider is None or file_type == "md":
+            return None
+        if not getattr(provider.capability, "page_aligned", False):
+            return None
+        from app.pipeline.ocr.input_prep import detect_input_kind
+        from app.pipeline.ocr.provider import INPUT_DOCUMENT
+
+        if detect_input_kind(file_path) != INPUT_DOCUMENT:
+            return None
+        result = await self.ocr_manager.recognize_document(file_path)
+        return LoadResult(
+            content=result.full_text,
+            metadata={
+                "ocr_provider": result.provider_name,
+                "ocr_task_id": result.metadata.get("task_id"),
+                "ocr_tier": result.metadata.get("tier"),
+                "ocr_file_effective_tier": result.metadata.get("file_effective_tier"),
+            },
+            images=[],
+        )
+
+    @staticmethod
+    def _ocr_page_texts(ocr_result: OCRResult, load_result: LoadResult) -> list[str]:
+        if not load_result.page_texts:
+            return []
+        texts = list(load_result.page_texts)
+        for page in ocr_result.pages:
+            page_idx = page.page_num - 1
+            if 0 <= page_idx < len(texts) and page.full_text.strip():
+                texts[page_idx] = page.full_text
+        return texts
+
+    async def _process_document_with_ocr(
+        self, load_result: LoadResult, doc_id: str, source_path: str
+    ) -> str:
+        """OCR the whole source document when the provider is page-aligned."""
+        if not source_path:
+            return load_result.content
+        ocr_result = await self.ocr_manager.recognize_document(source_path)
+        if not ocr_result.full_text.strip():
+            return load_result.content
+        if load_result.page_texts and len(
+            [page for page in ocr_result.pages if page.full_text.strip()]
+        ) != len(load_result.page_texts):
+            return load_result.content
+        page_texts = self._ocr_page_texts(ocr_result, load_result)
+        if page_texts:
+            load_result.page_texts = page_texts
+        load_result.metadata = {
+            **load_result.metadata,
+            "ocr_provider": ocr_result.provider_name,
+            "ocr_task_id": ocr_result.metadata.get("task_id"),
+        }
+        return ocr_result.full_text
 
     async def _process_page_snapshots(
         self,

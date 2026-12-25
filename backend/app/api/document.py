@@ -148,7 +148,9 @@ router = APIRouter(tags=["Document"])
 
 # 支持的文件类型（含音频，音频走 ASR 语音转写链路）
 _ALLOWED_EXTENSIONS = {
-    "pdf", "doc", "docx", "xls", "xlsx", "pptx", "csv", "txt", "md", "jpg", "jpeg", "png",
+    "pdf", "doc", "docx", "xls", "xlsx", "pptx", "csv", "txt", "md",
+    "odt", "ods", "odp", "odg", "html", "htm", "mhtml", "epub", "ofd",
+    "jpg", "jpeg", "png",
     "mp3", "wav", "m4a", "flac", "ogg",
 }
 

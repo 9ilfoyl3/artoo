@@ -27,7 +27,7 @@ from app.storage.database import get_db
 
 logger = logging.getLogger(__name__)
 
-# 超时上限：MinerU 等同步长耗时服务解析多页 PDF 可达数分钟
+# 超时上限：MinerU/AnyOCR 等长耗时服务解析多页 PDF 可达数分钟
 _TIMEOUT_MIN = 1.0
 _TIMEOUT_MAX = 900.0
 
@@ -47,7 +47,7 @@ router = APIRouter(
 class OCRConfigCreate(BaseModel):
     """创建 OCR 服务配置请求"""
     name: str
-    provider_type: str  # vl | paddle | mineru（取值域由 Provider 注册表派生）
+    provider_type: str  # 取值域由 Provider 注册表派生
     api_url: str
     api_key: Optional[str] = None
     timeout: float = 30.0
@@ -99,6 +99,7 @@ class OCRProviderTypeMeta(BaseModel):
     outputs_markdown: bool
     recommended_timeout: float
     extra_config_keys: dict[str, str]
+    api_url_hint: str
 
 
 class OCRTestRequest(BaseModel):
@@ -149,6 +150,31 @@ def _validate_provider_type(provider_type: str) -> None:
             status_code=422,
             detail=f"类型无效，仅支持 {' / '.join(provider_types())}",
         )
+
+
+def _build_provider(
+    provider_type: str,
+    api_url: str,
+    api_key: Optional[str],
+    timeout: float,
+    extra_config: Optional[dict],
+):
+    """构建 Provider，并让配置错误返回可操作的 422。"""
+    provider_cls = get_provider_class(provider_type)
+    if provider_cls is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"不支持的服务类型 {provider_type}，仅支持 {' / '.join(provider_types())}",
+        )
+    try:
+        return provider_cls(
+            api_url=api_url.strip(),
+            api_key=api_key or "",
+            timeout=timeout,
+            extra_config=extra_config or {},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _validate_timeout(timeout: float) -> None:
@@ -214,6 +240,7 @@ async def list_provider_types():
             outputs_markdown=cap.outputs_markdown,
             recommended_timeout=cap.recommended_timeout,
             extra_config_keys=meta.extra_config_keys,
+            api_url_hint=meta.api_url_hint,
         ))
     return items
 
@@ -236,6 +263,9 @@ async def create_ocr_config(body: OCRConfigCreate, db: AsyncSession = Depends(ge
         timeout=body.timeout,
         is_default=body.is_default,
         is_fallback=body.is_fallback,
+    )
+    _build_provider(
+        body.provider_type, body.api_url, body.api_key, body.timeout, body.extra_config
     )
 
     # 如果设为默认，取消其他默认
@@ -292,12 +322,15 @@ async def _perform_ocr_test(
     if not api_url or not api_url.strip():
         return OCRTestResponse(success=False, message="API 地址不能为空")
 
-    provider = provider_cls(
-        api_url=api_url.strip(),
-        api_key=api_key or "",
-        timeout=timeout,
-        extra_config=extra_config or {},
-    )
+    try:
+        provider = provider_cls(
+            api_url=api_url.strip(),
+            api_key=api_key or "",
+            timeout=timeout,
+            extra_config=extra_config or {},
+        )
+    except ValueError as exc:
+        return OCRTestResponse(success=False, message=str(exc))
     capability = provider_cls.capability
 
     sample_dir = samples.make_sample_dir()
@@ -453,6 +486,19 @@ async def update_ocr_config(config_id: str, body: OCRConfigUpdate, db: AsyncSess
 
     if "timeout" in update_data:
         _validate_timeout(update_data["timeout"])
+
+    next_provider_type = update_data.get("provider_type", config.provider_type)
+    next_api_url = update_data.get("api_url", config.api_url)
+    next_api_key = update_data.get("api_key", config.api_key)
+    next_timeout = update_data.get("timeout", config.timeout)
+    next_extra_config = update_data.get("extra_config", config.extra_config)
+    _build_provider(
+        next_provider_type,
+        next_api_url,
+        next_api_key,
+        next_timeout,
+        next_extra_config,
+    )
 
     # is_default / is_fallback 互斥校验
     new_is_default = update_data.get("is_default", config.is_default)

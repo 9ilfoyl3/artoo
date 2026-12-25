@@ -614,12 +614,23 @@ Loader 的产物不只是文本，还可能包含结构化页面信息、预切�
 
 OCR 不是无条件对每个文件执行。当前策略包括：
 
+- 上传准入和可解析性是两份契约。共享的 `_ALLOWED_EXTENSIONS` 白名单允许旧版 `.doc`、OpenDocument（`odt`、`ods`、`odp`、`odg`）、`html`、`htm`、`mhtml`、`epub` 和 `ofd` 进入异步处理；上传成功只表示请求通过了准入。
+- `DocLoader` 使用 LibreOffice 转换 `.doc` 后复用 DOCX 提取；未安装 `soffice` 的部署会在文档处理阶段返回可操作的错误，而不是拒绝上传。
+- 除 `.doc` 外的上述文档格式使用 `DocumentOCRLoader`，只有配置了支持文档输入的 OCR Provider 才会进入入库流程。AnyOCR 作为默认 Provider 时，原始文档以 `INPUT_DOCUMENT` 整文件提交一次；没有该 Provider 时在后台处理阶段失败，这些格式没有本地解析回退。
 - PDF 页面文本层可信时，不为整页扫描底图重复 OCR。
 - PDF 某页缺少可信文本层且存在图片时，对该页执行选择性整页 OCR。
 - 全文过短或隐藏文本层明显碎化时，执行整页 OCR。
 - 普通嵌入图片按内容哈希去重后并发 OCR，并按页位置合并。
 - DOCX 图片页使用整页快照替代表面文本，而不是同时追加密层和 OCR 结果。
 - OCR 失败时优先回退配置的 fallback Provider；单页失败可降级为空页，全部失败才抛错。
+
+Provider 位于 OCR 注册表之后。远程 HTTP Provider 按自身声明的输入形态接收文件：
+整文件 Provider 可直接接收 PDF，仅图片 Provider 会先把 PDF 页面渲染为图片再识别。
+`anyocr` Provider 使用 AnyOCR/MinerU 公共 v1 Tasks 生命周期：创建 multipart Task、
+轮询到完成，再从 Task 结果或返回的输出文件读取 Markdown。其 `tier` 和
+`ocr_mode` 会原样传递；服务端未发布或不支持的质量档位按错误返回，绝不静默降级。
+该 Provider 按页对齐：PDF 页码选择使用契约的 `page_range` 参数，原始文档只提交
+一次，而不是按图片拆成多个 Job。
 
 ### 8.6 Clean 与数据卫生
 

@@ -58,7 +58,9 @@ AUDIO_TYPES = {"mp3", "wav", "m4a", "flac", "ogg"}
 
 # 支持的文件类型
 SUPPORTED_TYPES = {
-    "md", "txt", "pdf", "doc", "docx", "xls", "xlsx", "pptx", "csv", "jpg", "jpeg", "png",
+    "md", "txt", "pdf", "doc", "docx", "xls", "xlsx", "pptx", "csv",
+    "odt", "ods", "odp", "odg", "html", "htm", "mhtml", "epub", "ofd",
+    "jpg", "jpeg", "png",
 } | AUDIO_TYPES
 
 
@@ -86,6 +88,9 @@ def get_loader(file_type: str) -> BaseLoader:
     if file_type in ("md", "txt"):
         from app.pipeline.loaders.text_loader import TextLoader
         return TextLoader()
+    elif file_type in {"html", "htm", "mhtml", "epub", "ofd", "odt", "ods", "odp", "odg"}:
+        from app.pipeline.loaders.document_ocr_loader import DocumentOCRLoader
+        return DocumentOCRLoader()
     elif file_type == "pdf":
         from app.pipeline.loaders.pdf_loader import PdfLoader
         return PdfLoader()

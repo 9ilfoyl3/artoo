@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/architecture/2026-12-24-anyocr-mineru-v1-provider.md .agents/notes/implemented/architecture/2026-12-24-anyocr-mineru-v1-provider.zh.md
+2026-12-24-anyocr-mineru-v1-provider.md: 45fe2a1746f50fcc7a9b7ac672eb76fcf497fd56
+2026-12-24-anyocr-mineru-v1-provider.zh.md: 144e2acc5676e5e59181129e3e91aeba7b99df59

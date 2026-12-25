@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 # 输入类型常量：Provider 用它声明可接受的输入，input_prep 用它做决策
 INPUT_IMAGE = "image"
 INPUT_PDF = "pdf"
+INPUT_DOCUMENT = "document"
 
 # 扩展名 → 输入类型映射（不在表内的扩展名视为不支持 OCR）
 INPUT_KIND_BY_EXT: dict[str, str] = {
@@ -19,6 +20,22 @@ INPUT_KIND_BY_EXT: dict[str, str] = {
     "tif": INPUT_IMAGE,
     "tiff": INPUT_IMAGE,
     "pdf": INPUT_PDF,
+    "txt": INPUT_DOCUMENT,
+    "csv": INPUT_DOCUMENT,
+    "doc": INPUT_DOCUMENT,
+    "docx": INPUT_DOCUMENT,
+    "xls": INPUT_DOCUMENT,
+    "xlsx": INPUT_DOCUMENT,
+    "pptx": INPUT_DOCUMENT,
+    "odt": INPUT_DOCUMENT,
+    "ods": INPUT_DOCUMENT,
+    "odp": INPUT_DOCUMENT,
+    "odg": INPUT_DOCUMENT,
+    "html": INPUT_DOCUMENT,
+    "htm": INPUT_DOCUMENT,
+    "mhtml": INPUT_DOCUMENT,
+    "epub": INPUT_DOCUMENT,
+    "ofd": INPUT_DOCUMENT,
 }
 
 
@@ -40,6 +57,7 @@ class OCRCapability:
     outputs_markdown: bool
     paginated: bool
     recommended_timeout: float
+    page_aligned: bool = False
 
     def accepts_kind(self, input_kind: str) -> bool:
         """该能力是否可直接接受给定输入类型"""

@@ -471,7 +471,9 @@ function OcrServices() {
                 className="mt-1.5"
                 required
               />
-              <p className="text-xs text-muted-foreground mt-1.5">需填写完整的识别接口路径，不是服务根地址</p>
+              <p className="text-xs text-muted-foreground mt-1.5">
+                {selectedMeta?.api_url_hint ?? '需填写完整的识别接口路径，不是服务根地址'}
+              </p>
             </div>
             <div>
               <Label>API Key</Label>

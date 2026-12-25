@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
@@ -123,6 +124,11 @@ class OCRManager:
         """是否存在可用 Provider（即该能力是否真正可用）"""
         return bool(self._state.providers)
 
+    @property
+    def default_provider(self) -> Optional[OCRProvider]:
+        """当前默认 Provider；未配置时返回 None。"""
+        return self._state.providers.get(self._state.default_name)
+
     def __bool__(self) -> bool:
         """无可用 Provider 的 Manager 语义上等价于"未配置 OCR"。
 
@@ -205,7 +211,24 @@ class OCRManager:
         from app.pipeline.concurrency import get_ocr_semaphore
 
         async with get_ocr_semaphore():
-            return await provider.recognize(file_path)
+            return await self._recognize_provider(provider, file_path)
+
+    @staticmethod
+    async def _recognize_provider(
+        provider: OCRProvider,
+        file_path: str,
+        *,
+        page_range: str = "",
+    ) -> OCRResult:
+        """调用 Provider，并仅在实现支持时传递 page_range。"""
+        if page_range:
+            parameters = inspect.signature(provider.recognize).parameters
+            if "page_range" in parameters or any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters.values()
+            ):
+                return await provider.recognize(file_path, page_range=page_range)
+        return await provider.recognize(file_path)
 
     async def recognize_document(
         self,
@@ -289,20 +312,43 @@ class OCRManager:
             provider.name,
             page_numbers,
         )
+        page_range = self._page_range(page_numbers)
         try:
             if prepared.kind == "whole":
-                return await self._recognize_one(provider, prepared.paths[0])
+                return await self._recognize_one(
+                    provider, prepared.paths[0], page_range=page_range
+                )
             return await self._recognize_pages(provider, prepared)
         finally:
             prepared.cleanup()
 
     @staticmethod
-    async def _recognize_one(provider: OCRProvider, path: str) -> OCRResult:
+    def _page_range(page_numbers: Optional[list[int]]) -> str:
+        if not page_numbers:
+            return ""
+        ordered = sorted(set(page_numbers))
+        ranges: list[str] = []
+        start = previous = ordered[0]
+        for page_num in ordered[1:]:
+            if page_num == previous + 1:
+                previous = page_num
+                continue
+            ranges.append(str(start) if start == previous else f"{start}-{previous}")
+            start = previous = page_num
+        ranges.append(str(start) if start == previous else f"{start}-{previous}")
+        return ",".join(ranges)
+
+    @staticmethod
+    async def _recognize_one(
+        provider: OCRProvider, path: str, *, page_range: str = ""
+    ) -> OCRResult:
         """单次识别，受全局 OCR 信号量限流"""
         from app.pipeline.concurrency import get_ocr_semaphore
 
         async with get_ocr_semaphore():
-            return await provider.recognize(path)
+            return await OCRManager._recognize_provider(
+                provider, path, page_range=page_range
+            )
 
     async def _recognize_pages(
         self, provider: OCRProvider, prepared: PreparedInput

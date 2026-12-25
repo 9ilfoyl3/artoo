@@ -608,6 +608,7 @@ export interface OCRProviderTypeMeta {
   outputs_markdown: boolean
   recommended_timeout: number
   extra_config_keys: Record<string, string>
+  api_url_hint: string
 }
 
 /** 单种输入形态（image / pdf）的真实链路验证结果 */
