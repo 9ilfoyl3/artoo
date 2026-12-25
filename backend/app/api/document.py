@@ -221,16 +221,29 @@ def _split_title_body(text: str) -> tuple[str, str]:
     """从 markdown/纯文本中拆出标题与正文，用于文字卡片渲染。
 
     标题取首个一级标题（``# xxx``）或首个非空行；正文为去掉该标题后的剩余文本。
+    YAML front matter（``---`` 包围的元信息）会被跳过。
     """
-    title = ""
     lines = text.splitlines()
-    for i, raw in enumerate(lines):
-        line = raw.strip()
+    # 跳过 YAML front matter：首行 --- 到下一个 --- 之间的内容不是标题。
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                start = idx + 1
+                break
+    title = ""
+    body_lines: list[str] = []
+    title_index = -1
+    for i in range(start, len(lines)):
+        line = lines[i].strip()
         if not line:
             continue
         title = line.lstrip("#").strip() or line
+        title_index = i
         break
-    return title, text
+    if title_index >= 0:
+        body_lines = lines[title_index + 1:]
+    return title, "\n".join(body_lines)
 
 
 # ============================================================
