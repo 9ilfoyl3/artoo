@@ -49,8 +49,15 @@ _NUDGE_MESSAGE = (
     "If you can answer now, write the complete answer as plain text and stop."
 )
 _EMPTY_FINAL_ANSWER = "抱歉，模型没有返回可展示的回答。请重试或调整问题。"
+_OUTPUT_LIMIT_FINAL_ANSWER = "抱歉，模型输出达到上限，无法完成本次回答。请缩小任务或提高输出上限。"
+_LENGTH_CONTINUATION_MESSAGE = (
+    "The previous response was cut off by the output limit. Continue from the exact "
+    "point where it stopped. Do not repeat text already written. If the answer is "
+    "complete, stop without calling a tool."
+)
 _MAX_EMPTY_RETRIES = 2
 _MAX_TRANSIENT_RETRIES = 2
+_MAX_LENGTH_CONTINUATIONS = 1
 _MAX_FEEDBACK_RETRIES = 2
 _RETRYABLE_FEEDBACK_STATUSES = {"rejected", "needs_evidence", "retryable_error"}
 _STUCK_LOOP_THRESHOLD = 3
@@ -64,6 +71,21 @@ def _retry_delay_ms(attempt_index: int) -> int:
     """Bounded exponential backoff with a small deterministic-range jitter."""
     base_ms = min(2**attempt_index * 1_000, 8_000)
     return base_ms + random.randint(0, min(250, base_ms // 5))
+
+
+def _merge_length_continuation(prefix: str, continuation: str) -> str:
+    """Join a length-truncated prefix with its bounded continuation."""
+    prefix = prefix.strip()
+    continuation = continuation.strip()
+    if not prefix:
+        return continuation
+    if not continuation:
+        return prefix
+    if continuation.startswith(prefix):
+        return continuation
+    if prefix.endswith(continuation):
+        return prefix
+    return prefix + continuation
 
 
 def _message_cursor(message: dict) -> str:
@@ -388,6 +410,8 @@ class AgentEngine:
         session_id: str,
     ) -> None:
         empty_retries = 0
+        length_continuations = 0
+        length_prefix = ""
         repeat_tracker = (
             RepeatToolTracker() if self._config.repeat_tool_reminder_enabled else None
         )
@@ -457,6 +481,36 @@ class AgentEngine:
                 self._usage_tracker.update(response.usage, sent_count, messages)
             await self._emit_token_usage(messages, response.usage)
 
+            # Pi treats a truncated response as a protocol outcome rather than a
+            # normal answer. Tool calls are rejected by _execute_tool_calls when
+            # finish_reason is length; for a plain partial answer allow one
+            # bounded continuation, then fail explicitly instead of nudging.
+            if response.finish_reason == "length" and not response.tool_calls:
+                partial = strip_think_blocks(response.content).strip()
+                if (
+                    partial
+                    and length_continuations < _MAX_LENGTH_CONTINUATIONS
+                    and state.current_round + 1 < self._config.max_iterations
+                ):
+                    length_continuations += 1
+                    length_prefix = _merge_length_continuation(
+                        length_prefix, partial
+                    )
+                    messages.append({"role": "assistant", "content": partial})
+                    messages.append({"role": "user", "content": _LENGTH_CONTINUATION_MESSAGE})
+                    state.steps.append(step)
+                    state.current_round += 1
+                    continue
+                state.final_answer = _merge_length_continuation(
+                    length_prefix, partial
+                ) or _OUTPUT_LIMIT_FINAL_ANSWER
+                state.is_complete = True
+                state.degraded = True
+                state.steps.append(step)
+                state.current_round += 1
+                await self._settle_output_limit(session_id)
+                return
+
             if not response.content and not response.tool_calls:
                 empty_retries += 1
                 if empty_retries <= _MAX_EMPTY_RETRIES:
@@ -471,6 +525,9 @@ class AgentEngine:
 
             if not response.tool_calls:
                 answer = strip_think_blocks(response.content).strip()
+                if length_prefix:
+                    answer = _merge_length_continuation(length_prefix, answer)
+                    length_prefix = ""
                 state.final_answer = answer
                 state.is_complete = True
                 state.steps.append(step)
@@ -478,6 +535,8 @@ class AgentEngine:
                 await self._complete_todos_for_final(session_id, iteration)
                 await self._emit_turn_end(session_id, response.finish_reason)
                 return
+
+            length_prefix = ""
 
             # A content prefix in a tool-call round is planning for models without
             # a native reasoning channel. It is never treated as the answer.
@@ -700,6 +759,20 @@ class AgentEngine:
         ))
         await self._emit_turn_end(session_id, "error")
 
+    async def _settle_output_limit(self, session_id: str) -> None:
+        """End a truncated turn with an explicit, non-retryable protocol error."""
+        await self._event_bus.emit(AgentEvent(
+            type=EventType.ERROR,
+            session_id=session_id,
+            data={
+                "error": _OUTPUT_LIMIT_FINAL_ANSWER,
+                "code": "LLM_OUTPUT_LIMIT",
+                "stage": "llm_call",
+                "retryable": False,
+            },
+        ))
+        await self._emit_turn_end(session_id, "length")
+
     async def _synthesize_answer(
         self,
         state: AgentState,
@@ -768,7 +841,14 @@ class AgentEngine:
             async for chunk in self._llm.stream_with_tools(messages, [], **kwargs):
                 await builder.add(chunk)
             response = await builder.finalize()
-            state.final_answer = strip_think_blocks(response.content).strip()
+            synthesized = strip_think_blocks(response.content).strip()
+            if response.finish_reason == "length":
+                state.final_answer = synthesized or _OUTPUT_LIMIT_FINAL_ANSWER
+                state.is_complete = True
+                state.degraded = True
+                await self._settle_output_limit(session_id)
+                return
+            state.final_answer = synthesized
             state.is_complete = True
             await self._emit_turn_end(session_id, finish_reason)
             logger.info("[Agent] synthesized answer from observations")
@@ -865,6 +945,11 @@ class AgentEngine:
                 session_id=session_id,
                 data=event_data,
             ))
+            try:
+                from app.agent.event_store import record_event
+                await record_event(session_id=session_id, event_type="tool_result", payload=event_data)
+            except Exception:
+                pass
             todo_state = (result.data or {}).get("todos")
             if isinstance(todo_state, list):
                 self._latest_todos = [
@@ -1009,17 +1094,23 @@ class AgentEngine:
         started = time.time()
 
         async def emit_progress(progress: dict) -> None:
+            payload = {
+                "tool_call_id": call.id,
+                "tool_name": call.function_name,
+                "iteration": step.iteration,
+                "elapsed_ms": int((time.time() - started) * 1000),
+                **progress,
+            }
             await self._event_bus.emit(AgentEvent(
                 type=EventType.TOOL_PROGRESS,
                 session_id=session_id,
-                data={
-                    "tool_call_id": call.id,
-                    "tool_name": call.function_name,
-                    "iteration": step.iteration,
-                    "elapsed_ms": int((time.time() - started) * 1000),
-                    **progress,
-                },
+                data=payload,
             ))
+            try:
+                from app.agent.event_store import record_event
+                await record_event(session_id=session_id, event_type="tool_progress", payload=payload)
+            except Exception:
+                pass
 
         if self._tool_context is None:
             tool_context = ToolContext(progress=emit_progress)

@@ -1,0 +1,8 @@
+ARG AIO_BASE_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest
+FROM ${AIO_BASE_IMAGE}
+
+# The official AIO image ships openpyxl and python-pptx but not python-docx.
+# Keep the derived image thin: add only that pinned dependency and reuse the
+# official image entrypoint, tools and runtime services.
+RUN python3 -m pip install --no-cache-dir python-docx==1.2.0 \
+    && python3 -c "import docx"

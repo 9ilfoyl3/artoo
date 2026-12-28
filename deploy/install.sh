@@ -19,7 +19,7 @@
 #   bash install.sh logs [服务名] [条数]  # 查看日志（默认全部应用，100条）
 #   bash install.sh status       # 查看服务状态
 #
-# 服务名: migrate / backend / worker / session-upload-worker / frontend / ...
+# 服务名: migrate / backend / worker / session-upload-worker / frontend / sandbox-manager / ...
 # ============================================================
 set -euo pipefail
 
@@ -49,10 +49,11 @@ fi
 # 中间件 / 应用服务清单（按显式服务名启动，不依赖 profiles）。
 # 图谱开启时 neo4j 会被追加进中间件清单（见 resolve_infra_services）。
 INFRA_SERVICES="etcd minio milvus postgres redis"
-APP_SERVICES="backend worker session-upload-worker frontend"
+APP_SERVICES="backend worker session-upload-worker frontend sandbox-manager"
 MIGRATE_SERVICE="migrate"
 BACKEND_IMAGE="artoo-backend:latest"
 FRONTEND_IMAGE="artoo-frontend:latest"
+SANDBOX_MANAGER_IMAGE="artoo-sandbox-manager:latest"
 
 # ============================================================
 # 公共函数
@@ -301,6 +302,7 @@ do_restart() {
     run_migrations
     $COMPOSE_CMD -f "$COMPOSE_FILE" up -d backend frontend
     $COMPOSE_CMD -f "$COMPOSE_FILE" up -d worker session-upload-worker
+    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d sandbox-manager
   fi
   echo ""
   echo "=== 重启完成 ==="
@@ -312,9 +314,10 @@ do_update() {
   echo "=== 更新应用（加载新镜像 + 重建容器）==="
 
   # 记录加载前的应用镜像 ID（仅用于打印变化提示，不作为终止依据）
-  local before_backend before_frontend
+  local before_backend before_frontend before_sandbox
   before_backend=$(docker images -q "$BACKEND_IMAGE" 2>/dev/null)
   before_frontend=$(docker images -q "$FRONTEND_IMAGE" 2>/dev/null)
+  before_sandbox=$(docker images -q "$SANDBOX_MANAGER_IMAGE" 2>/dev/null)
   local rollback_suffix="rollback-pre-update-$(date '+%Y%m%d-%H%M%S')"
   if [[ -n "$before_backend" ]]; then
     docker tag "$before_backend" "${BACKEND_IMAGE%:*}:$rollback_suffix"
@@ -323,6 +326,10 @@ do_update() {
   if [[ -n "$before_frontend" ]]; then
     docker tag "$before_frontend" "${FRONTEND_IMAGE%:*}:$rollback_suffix"
     echo "  已保留 frontend 回滚镜像: ${FRONTEND_IMAGE%:*}:$rollback_suffix"
+  fi
+  if [[ -n "$before_sandbox" ]]; then
+    docker tag "$before_sandbox" "${SANDBOX_MANAGER_IMAGE%:*}:$rollback_suffix"
+    echo "  已保留 sandbox-manager 回滚镜像: ${SANDBOX_MANAGER_IMAGE%:*}:$rollback_suffix"
   fi
 
   echo "[1/3] 加载应用镜像..."
@@ -338,15 +345,17 @@ do_update() {
 
   # 镜像 ID 变化仅作信息提示：手动 docker load 过镜像等场景下 ID 可能不变，
   # 但 update 仍应照常重建容器，不再因“镜像未变化”终止。
-  local after_backend after_frontend
+  local after_backend after_frontend after_sandbox
   after_backend=$(docker images -q "$BACKEND_IMAGE" 2>/dev/null)
   after_frontend=$(docker images -q "$FRONTEND_IMAGE" 2>/dev/null)
-  if [[ "$before_backend" == "$after_backend" && "$before_frontend" == "$after_frontend" ]]; then
+  after_sandbox=$(docker images -q "$SANDBOX_MANAGER_IMAGE" 2>/dev/null)
+  if [[ "$before_backend" == "$after_backend" && "$before_frontend" == "$after_frontend" && "$before_sandbox" == "$after_sandbox" ]]; then
     echo "  ℹ️ 镜像 ID 未变化（可能已手动 load 过），仍将继续重建容器。"
   else
     echo "  ✓ 镜像已更新："
     [[ "$before_backend" != "$after_backend" ]] && echo "    backend : ${before_backend:-无} → $after_backend"
     [[ "$before_frontend" != "$after_frontend" ]] && echo "    frontend: ${before_frontend:-无} → $after_frontend"
+    [[ "$before_sandbox" != "$after_sandbox" ]] && echo "    sandbox-manager: ${before_sandbox:-无} → $after_sandbox"
   fi
 
   echo "[2/3] 处理 compose 文件兼容性..."
@@ -378,8 +387,8 @@ do_update() {
 
   # 默认保留旧镜像，确保 rollback tag 和上一版可立即恢复。只有显式设置
   # CLEAN_OLD_IMAGES=1 时才删除本次被顶替的旧镜像。
-  for old in "$before_backend" "$before_frontend"; do
-    if [[ -n "$old" && "$old" != "$after_backend" && "$old" != "$after_frontend" ]]; then
+  for old in "$before_backend" "$before_frontend" "$before_sandbox"; do
+    if [[ -n "$old" && "$old" != "$after_backend" && "$old" != "$after_frontend" && "$old" != "$after_sandbox" ]]; then
       if [[ "${CLEAN_OLD_IMAGES:-0}" == "1" ]]; then
         if docker rmi "$old" >/dev/null 2>&1; then
           echo "  清理旧镜像 $old"

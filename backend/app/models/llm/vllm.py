@@ -90,8 +90,11 @@ class VllmLLM(LLMProvider):
             "stream": stream,
             **kwargs,
         }
-        if self.max_output_tokens is not None and payload.get("max_tokens") is None:
-            payload["max_tokens"] = self.max_output_tokens
+        if payload.get("max_tokens") is None:
+            payload["max_tokens"] = self.effective_max_output_tokens(
+                self.max_output_tokens,
+                None,
+            )
         payload = apply_thinking(
             payload,
             enable_thinking,
@@ -366,6 +369,17 @@ class VllmLLM(LLMProvider):
                         break
 
                     chunk = json.loads(data_str)
+                    raw_usage = chunk.get("usage")
+                    if raw_usage:
+                        stage = "usage"
+                        yield StreamChunk(
+                            usage=TokenUsage(
+                                prompt_tokens=raw_usage.get("prompt_tokens", 0),
+                                completion_tokens=raw_usage.get("completion_tokens", 0),
+                                total_tokens=raw_usage.get("total_tokens", 0),
+                            ),
+                            response_type="usage",
+                        )
                     choices = chunk.get("choices", [])
                     if not choices:
                         continue
@@ -449,18 +463,6 @@ class VllmLLM(LLMProvider):
                             tool_calls=None,
                             finish_reason="",
                             response_type="thinking",
-                        )
-
-                    raw_usage = chunk.get("usage")
-                    if raw_usage:
-                        stage = "usage"
-                        yield StreamChunk(
-                            usage=TokenUsage(
-                                prompt_tokens=raw_usage.get("prompt_tokens", 0),
-                                completion_tokens=raw_usage.get("completion_tokens", 0),
-                                total_tokens=raw_usage.get("total_tokens", 0),
-                            ),
-                            response_type="usage",
                         )
 
                     # 处理 finish_reason（流结束信号）

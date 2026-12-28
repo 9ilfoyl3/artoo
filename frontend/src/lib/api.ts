@@ -5,6 +5,20 @@ import type { StructuredToolContent } from './structuredResult'
 
 const BASE_URL = '/api'
 
+export const artifactApi = {
+  download: async (artifactId: string, version: number): Promise<Blob> => {
+    const response = await fetch(
+      `${BASE_URL}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}/download`,
+      { headers: authHeaders() }
+    )
+    if (!response.ok) {
+      if (response.status === 401) handleUnauthorized()
+      throw new Error(`下载产物失败: ${response.status}`)
+    }
+    return response.blob()
+  },
+}
+
 // 通用请求方法
 async function request<T>(
   endpoint: string,

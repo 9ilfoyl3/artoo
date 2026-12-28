@@ -22,6 +22,7 @@ from app.api.admin_routes import router as admin_router
 from app.api.invitation_routes import router as invitation_router
 from app.mcp_server import router as mcp_router
 from app.api.chat import router as chat_router
+from app.api.artifacts import router as artifacts_router
 from app.api.document import router as document_router
 from app.api.embed_config import router as embed_config_router
 from app.api.folder import router as folder_router
@@ -519,6 +520,7 @@ app.add_middleware(
 
 # 注册路由
 app.include_router(chat_router, tags=["Chat"])
+app.include_router(artifacts_router)
 app.include_router(kb_router)
 app.include_router(folder_router)
 app.include_router(document_router)

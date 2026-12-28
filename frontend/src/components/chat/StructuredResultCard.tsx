@@ -48,3 +48,10 @@ export function StructuredResultCard({
   const Renderer = renderer.Component
   return <Renderer content={content} toolName={toolName} success={success} />
 }
+
+import { registerStructuredResultRenderer } from '@/components/chat/structuredResultRegistry'
+import { ArtifactResultCard } from '@/components/chat/ArtifactResultCard'
+registerStructuredResultRenderer('artifact_published', {
+  Component: ({ content }) => <ArtifactResultCard content={content} />,
+  summarize: (content) => `已发布产物 · ${(content.data as { name?: string })?.name ?? ''}`,
+})

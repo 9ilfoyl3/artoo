@@ -22,6 +22,8 @@ OUT="dist"        # 输出目录，可用 --out 覆盖（如 --out dist/artoo-de
 # 中间件镜像拉取代理（可选）。Docker Hub 直连受限的网络环境可设置，
 # 如：ARTOO_PULL_MIRROR=docker.m.daocloud.io（支持 docker.io 与 quay.io 路径代理）。
 PULL_MIRROR="${ARTOO_PULL_MIRROR:-}"
+AIO_BASE_IMAGE="${AIO_BASE_IMAGE:-enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest}"
+SANDBOX_IMAGE="${SANDBOX_IMAGE:-artoo-aio:latest}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -72,9 +74,15 @@ GRAPH_BUILD_ARG=""
 [[ "$WITH_GRAPH" == true ]] && GRAPH_BUILD_ARG="--build-arg WITH_GRAPH=true" && echo "  （含知识图谱依赖：Neo4j 驱动）"
 docker build $PLATFORM_ARG $GRAPH_BUILD_ARG -t artoo-backend:latest backend/
 docker build $PLATFORM_ARG -t artoo-frontend:latest frontend/
+docker build $PLATFORM_ARG -t artoo-sandbox-manager:latest sandbox-manager/
+pull_image "$AIO_BASE_IMAGE"
+docker build $PLATFORM_ARG \
+  --build-arg AIO_BASE_IMAGE="$AIO_BASE_IMAGE" \
+  -f sandbox-manager/Dockerfile.aio \
+  -t "$SANDBOX_IMAGE" sandbox-manager/
 
 echo "[2/4] 导出应用镜像..."
-docker save $SAVE_PLATFORM_ARG artoo-backend:latest artoo-frontend:latest -o "$OUT/app-images.tar"
+docker save $SAVE_PLATFORM_ARG artoo-backend:latest artoo-frontend:latest artoo-sandbox-manager:latest "$SANDBOX_IMAGE" -o "$OUT/app-images.tar"
 
 if [[ "$APP_ONLY" == false ]]; then
   echo "[3/4] 拉取并导出中间件镜像..."

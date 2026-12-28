@@ -37,6 +37,10 @@ from app.agent.tools.read_skill import ReadSkillTool
 from app.agent.tools.search_knowledge import SearchKnowledgeTool, SearchTarget
 from app.agent.tools.todo import TodoWriteTool
 from app.agent.tools.web_search import WebSearchTool
+from app.agent.tools.sandbox_bash import SandboxBashTool
+from app.agent.tools.present_files import PresentFilesTool
+from app.sandbox_client import SandboxClient
+from app.artifacts.service import ArtifactService
 from app.agent.tools.registry import ToolRegistry
 from app.agent.tools.mcp_client import get_mcp_tools
 from app.agent.skills import SkillManager, default_skill_dirs
@@ -949,6 +953,9 @@ def _agent_event_to_sse(event: AgentEvent) -> dict | None:
             "success",
             "cache_hit",
             "message",
+            "stream",
+            "chunk",
+            "sequence",
         ):
             if key in event.data:
                 data[key] = event.data[key]
@@ -1056,6 +1063,37 @@ async def _has_whitelisted_mcp_tools(preset_allowed: list[str] | None) -> bool:
     except Exception as e:  # noqa: BLE001 - 发现失败不阻塞主流程
         logger.warning("[Chat] MCP 工具发现失败，本次按无外部工具路由: %s", sanitize_for_log(e))
         return False
+
+
+_sandbox_warm_tasks: set[asyncio.Task] = set()
+
+
+async def _warm_sandbox_owner(
+    tenant_id: str,
+    owner_id: str,
+    session_id: str,
+) -> None:
+    """Warm an owner's AIO container in the background without blocking chat."""
+    try:
+        await SandboxClient().warm(
+            tenant_id=tenant_id,
+            owner_id=owner_id,
+            session_id=session_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - warmup is best effort
+        logger.debug("sandbox warmup failed: %s", sanitize_for_log(exc))
+
+
+def _schedule_sandbox_warm(
+    tenant_id: str | None,
+    owner_id: str | None,
+    session_id: str,
+) -> None:
+    if not tenant_id or not owner_id or not session_id:
+        return
+    task = asyncio.create_task(_warm_sandbox_owner(tenant_id, owner_id, session_id))
+    _sandbox_warm_tasks.add(task)
+    task.add_done_callback(_sandbox_warm_tasks.discard)
 
 
 def _resolve_parallel_tool_config(
@@ -1170,7 +1208,12 @@ async def _build_agent_runtime(
 
     # 按预设 allowed_tools 过滤；由请求能力动态决定的基础设施工具豁免白名单。
     # 回答不再承载在工具里；native reasoning 由模型通道直接提供。
-    _INFRA_TOOLS = {"read_attachment", "read_skill"}
+    _INFRA_TOOLS = {
+        "read_attachment",
+        "read_skill",
+        "bash",
+        "present_files",
+    }
     preset_allowed = preset_cfg.get("allowed_tools")
 
     def _tool_enabled(tool_name: str) -> bool:
@@ -1227,6 +1270,11 @@ async def _build_agent_runtime(
     web_search_on = bool(settings.searxng_url) and _tool_enabled("web_search")
     if web_search_on:
         tool_registry.register(WebSearchTool(searxng_url=settings.searxng_url))
+    # Optional sandbox workspace tools. Disabled by default so existing
+    # deployments keep the exact retrieval-only behaviour.
+    if settings.sandbox_enabled and session_id and caller_ctx is not None:
+        tool_registry.register(SandboxBashTool(SandboxClient()))
+        tool_registry.register(PresentFilesTool(SandboxClient(), ArtifactService()))
 
     # Skills（Progressive Disclosure）：扫描内置技能目录拿到 Level 1 元数据
     # （name+description），注入 system prompt 供模型判断是否需要某个技能；模型按需
@@ -1251,9 +1299,10 @@ async def _build_agent_runtime(
 
     # 诊断日志：确认实际注册的工具列表与预设白名单，定位 read_attachment 是否生效。
     logger.info(
-        "[Agent][Runtime] registered_tools=%s | preset_allowed=%s | attachments=%d",
+        "[Agent][Runtime] registered_tools=%s | preset_allowed=%s | sandbox_enabled=%s | attachments=%d",
         tool_registry.list_tools(),
         preset_allowed,
+        settings.sandbox_enabled,
         len(anchored_attachments),
     )
 
@@ -1381,7 +1430,7 @@ async def _run_agent_nonstream(
     try:
         result_state = await engine.execute(session_id or "", query, llm_context=llm_context)
         answer = result_state.final_answer or ""
-        degraded = state.degraded
+        degraded = state.degraded or result_state.degraded
     except Exception as e:
         # 引擎内部已兜住 LLM 永久错误 / max_iterations；此处仅捕获其余未预期异常，
         # 返回友好降级文案而非让请求 500，保证非流式链路不中断。
@@ -1459,7 +1508,10 @@ async def _stream_response(
     route = _resolve_retrieval_route(
         mode, requested_kb_ids, session_has_files, skip_retrieval,
         multi_kb_requested=multi_kb_requested,
-        external_tools_available=await _has_whitelisted_mcp_tools(preset_cfg.get("allowed_tools")),
+        external_tools_available=(
+            await _has_whitelisted_mcp_tools(preset_cfg.get("allowed_tools"))
+            or bool(get_settings().sandbox_enabled and session_id)
+        ),
     )
 
     # 发起对话即入库：在检索/生成之前先保存用户消息并播种标题，使新会话立即出现在
@@ -1592,7 +1644,9 @@ async def _stream_response(
         chunks = state.knowledge_refs
         # H3：agent 模式 degraded 取工具写入的真实降级状态（不再恒 False）。
         # KnowledgeSearchTool 持有此 state，检索源失败/路级降级时置 state.degraded=True。
-        degraded = state.degraded
+        degraded = state.degraded or bool(
+            result_state and result_state.degraded
+        )
         # 失败源透传（agent-session-source-unification）：工具按源记录失败 kb_id（含会话源的
         # SESSION_FILES_KB_ID），据此派生 failed_kb_ids / session_source_failed 供前端区分提示。
         if state.failed_source_ids:
@@ -1649,6 +1703,13 @@ async def _stream_response(
                 refs_data = [ref.model_dump() for ref in references] if references else None
                 steps_data = agent_steps_collected if agent_steps_collected else None
                 saved_id = await _save_message(session_id, "assistant", full_response, references=refs_data, agent_steps=steps_data, kb_id=kb_id, kb_ids=kb_ids, tenant_id=tenant_id)
+                # Bind published artifacts to the durable assistant message so history
+                # replay can recover them even if a client misses the live SSE event.
+                try:
+                    from app.artifacts.service import bind_message_artifacts
+                    await bind_message_artifacts(saved_id, tenant_id, steps_data or [])
+                except Exception:
+                    logger.warning("绑定产物到消息失败", exc_info=True)
                 # 回传已落库的 assistant 消息 ID，供前端做反馈（点赞/踩）与重试定位。
                 yield json.dumps({"type": "message_saved", "message_id": saved_id}, ensure_ascii=False)
                 # 标题精炼放到后台，不阻塞 SSE 关闭（仅首轮精炼，已有问题标题兜底）
@@ -1853,6 +1914,16 @@ async def chat_completions(
     # 预设统一承载"快速问答(hybrid 单轮) / 智能推理(agent 多步)"的模式选择
     mode = request.retrieval_mode or preset_cfg.get("agent_mode") or "agent"
 
+    # Start owner-level AIO provisioning before the first LLM round. The first
+    # bash tool call then waits on the same warm operation only if it is still
+    # in progress; it never initiates the container lifecycle itself.
+    if (
+        get_settings().sandbox_enabled
+        and mode == "agent"
+        and request.session_id
+    ):
+        _schedule_sandbox_warm(tenant_id, identity.acting_subject_id, request.session_id)
+
     # 获取 LLM 实例（根据 model_config_id 动态选择）
     llm, stream_enabled, max_context_tokens = await _get_llm_for_request(request.model_config_id)
     # 深度思考由智能体预设独占控制（不再来自模型配置）：简单 RAG 链路与 Agent 链路一致，
@@ -1930,7 +2001,10 @@ async def chat_completions(
     route = _resolve_retrieval_route(
         mode, requested_kb_ids, session_has_files, skip_retrieval,
         multi_kb_requested=bool(request.kb_ids),
-        external_tools_available=await _has_whitelisted_mcp_tools(preset_cfg.get("allowed_tools")),
+        external_tools_available=(
+            await _has_whitelisted_mcp_tools(preset_cfg.get("allowed_tools"))
+            or bool(get_settings().sandbox_enabled and request.session_id)
+        ),
     )
 
     # 发起对话即入库：生成回答前先保存用户消息并播种标题（与流式入口一致）。

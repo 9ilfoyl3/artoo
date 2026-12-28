@@ -821,3 +821,55 @@ class GraphCommunity(Base, TenantScopedMixin):
     __table_args__ = (
         UniqueConstraint("kb_id", "community_key", "level", name="uq_graph_community_kb_key_level"),
     )
+
+
+class Artifact(Base, TenantScopedMixin):
+    """A user-visible deliverable produced during a chat session."""
+    __tablename__ = "artifacts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    owner_user_id: Mapped[Optional[str]] = mapped_column(String, index=True, nullable=True)
+    name: Mapped[str] = mapped_column(String(500), nullable=False)
+    kind: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ArtifactVersion(Base, TenantScopedMixin):
+    """An immutable byte version of an Artifact."""
+    __tablename__ = "artifact_versions"
+    __table_args__ = (UniqueConstraint("artifact_id", "version", name="uq_artifact_version"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String(36), ForeignKey("artifacts.id", ondelete="CASCADE"), index=True, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(200), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    object_key: Mapped[str] = mapped_column(String(1000), nullable=False)
+    source_path: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MessageArtifact(Base):
+    """Binds a published Artifact version to the assistant message that delivered it."""
+    __tablename__ = "message_artifacts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String(36), ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    artifact_version_id: Mapped[str] = mapped_column(String(36), ForeignKey("artifact_versions.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExecutionEvent(Base, TenantScopedMixin):
+    """Durable execution/tool event for reconnect, audit and history projection."""
+    __tablename__ = "execution_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    execution_id: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    payload: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

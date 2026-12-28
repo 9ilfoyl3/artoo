@@ -82,7 +82,11 @@ backend/tests/*
 !backend/tests/test_weknora_excel_compat.py
 !backend/tests/test_agent_output_language_contract.py
 !backend/tests/test_agent_harness_p0_p3.py
+!backend/tests/test_agent_loop_typed_channels.py
+!backend/tests/test_artifacts_api.py
 !backend/tests/test_generic_kb_agent_data_plane.py
+!backend/tests/test_ollama_tool_call_payload.py
+!backend/tests/test_sandbox_tools.py
 !backend/tests/test_structured_result.py
 !backend/tests/test_material_token_estimate_api.py
 !backend/tests/test_token_estimator.py

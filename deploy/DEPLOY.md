@@ -24,7 +24,7 @@
 
 ```
 dist/
-├── app-images.tar                     # 应用镜像（backend + frontend）
+├── app-images.tar                     # 应用镜像（backend + frontend + sandbox-manager + artoo-aio）
 ├── infra-images.tar                   # 中间件镜像（首次完整包才有；更新包无此文件）
 ├── docker-compose.yml                 # 生产编排文件
 ├── .env.example                       # 配置模板
@@ -59,7 +59,7 @@ bash install.sh
 2. **检查配置** — 首次运行从 `.env.example` 生成 `.env`，并校验必填项
 3. **兼容处理** — 自动适配 Compose V1/V2，处理网络冲突
 4. **启动中间件** — 启动 etcd/minio/milvus/postgres/redis，等待全部 healthy（最多 150 秒）
-5. **启动应用** — 启动 backend/worker/session-upload-worker/frontend
+5. **启动应用** — 启动 backend/worker/session-upload-worker/frontend/sandbox-manager
 
 部署完成后脚本会打印访问地址：
 
@@ -119,6 +119,33 @@ bash install.sh  # 重新执行部署
 
 > 模型地址不填也能启动，登录后可在前端界面配置。
 
+### AIO Sandbox（可选）
+
+`sandbox-manager` 已作为 `app` profile 的内置服务加入 Compose，和 backend
+分离运行；它是唯一挂载 `/var/run/docker.sock` 的 Artoo 服务。生产默认：
+
+```env
+SANDBOX_ENABLED=false
+AIO_BASE_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox@sha256:...
+SANDBOX_IMAGE=artoo-aio:latest
+SANDBOX_IDLE_TTL_SECONDS=1800
+SANDBOX_REAP_INTERVAL_SECONDS=60
+SANDBOX_MAX_ACTIVE_CONTAINERS=20
+```
+
+启用前需要在构建机预拉官方 AIO 基础镜像并由构建步骤生成薄的 `artoo-aio`
+镜像；目标机只需加载应用镜像包，修改 `.env` 后才开启 `SANDBOX_ENABLED=true`。
+`artoo-aio` 只预装固定版本 `python-docx`，其余工具和服务沿用官方 AIO 镜像。
+`/var/lib/artoo/sandboxes` 必须使用持久磁盘，保存用户级工作区和会话
+`work/uploads/outputs`；最终产物仍写入 MinIO/S3。`sandbox-manager` 的 8100
+端口只供 backend 访问，不要暴露到公网。
+
+`make dev` 会在启动 manager 前构建 `artoo-aio:latest`；离线构建通过
+`AIO_BASE_IMAGE` 指向官方基础镜像，再产出 `SANDBOX_IMAGE`。运行期首次对话请求会
+异步预热 owner 的 AIO 容器，预热和 LLM 首轮推理并行，首次 `bash` 只在预热尚未完成时
+等待。回滚时设置 `SANDBOX_ENABLED=false` 并重建 backend 即可，已发布产物和
+workspace 不要删除。
+
 ### 性能调优（按硬件调整，不配用默认值）
 
 | 配置项 | 作用 | 建议 |
@@ -151,7 +178,7 @@ v1.0.1 的公平队列布局、更新迁移和回滚步骤见交付包根目录�
 | `bash install.sh down` | 停止并删除容器（**数据卷保留**） |
 | `bash install.sh down-all` | 停止并删除容器 + 数据卷（⚠️ **清除所有数据**，需二次确认） |
 
-可用服务名：`migrate` / `backend` / `worker` / `session-upload-worker` / `frontend` / `postgres` / `milvus` / `redis` / `etcd` / `minio` / `neo4j`
+可用服务名：`migrate` / `backend` / `worker` / `session-upload-worker` / `frontend` / `sandbox-manager` / `postgres` / `milvus` / `redis` / `etcd` / `minio` / `neo4j`
 
 示例：
 
@@ -196,7 +223,7 @@ v1.0.1 引入新的公平队列布局，旧 Worker 不读取新队列。完整�
 → 执行数据库 migrate
 → document 公平队列 dry-run + 正式迁移
 → session 公平队列 dry-run + 正式迁移
-→ 启动 backend / worker / session-upload-worker / frontend
+→ 启动 backend / worker / session-upload-worker / frontend / sandbox-manager
 → 验收后清理旧队列
 ```
 
@@ -210,7 +237,7 @@ v1.0.1 引入新的公平队列布局，旧 Worker 不读取新队列。完整�
 
 ### 回滚与旧镜像
 
-更新前保留上一版完整包或更新包。更新脚本会为当前 backend/frontend 创建 `rollback-pre-update-<时间>` 标签；默认保留旧应用镜像。验收通过后才可考虑 `CLEAN_OLD_IMAGES=1` 清理。
+更新前保留上一版完整包或更新包。更新脚本会为当前 backend/frontend/sandbox-manager 创建 `rollback-pre-update-<时间>` 标签；默认保留旧应用镜像。验收通过后才可考虑 `CLEAN_OLD_IMAGES=1` 清理。
 
 公平队列迁移默认保留旧 Redis key。迁移验收前不要执行 `--cleanup`；需要回滚时保持旧 Worker 停止，并恢复旧应用和旧队列数据。
 
@@ -481,7 +508,7 @@ session-upload-worker: 3g
 ```bash
 docker compose -f docker-compose.yml up -d etcd minio milvus postgres redis   # 起中间件，等 healthy
 docker compose -f docker-compose.yml up -d migrate                            # 一次性迁移，必须成功退出
-docker compose -f docker-compose.yml up -d backend worker session-upload-worker frontend
+docker compose -f docker-compose.yml up -d backend worker session-upload-worker frontend sandbox-manager
 ```
 
 > 生产脚本按显式服务名启动（不依赖 profiles），以兼容 Compose V1/V2。
@@ -507,5 +534,5 @@ docker compose run --rm --no-deps \
   -v "$PWD/migrate_fair_ingestion_queues.py:/app/scripts/migrate_fair_ingestion_queues.py:ro" \
   backend python -m scripts.migrate_fair_ingestion_queues --target session --yes
 
-docker compose up -d --force-recreate backend worker session-upload-worker frontend
+docker compose up -d --force-recreate backend worker session-upload-worker frontend sandbox-manager
 ```

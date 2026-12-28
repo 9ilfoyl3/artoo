@@ -132,6 +132,13 @@ class Settings(BaseSettings):
     rerank_base_url: str = ""  # 远程 Rerank 服务地址（如 http://server:8001/v1）
     rerank_api_key: str = ""  # API 密钥（可选）
 
+    # Sandbox (optional AIO execution surface)
+    sandbox_enabled: bool = False
+    sandbox_manager_url: str = "http://sandbox-manager:8100"
+    sandbox_data_root: str = "/var/lib/artoo/sandboxes"
+    sandbox_image: str = "artoo-aio:latest"
+    sandbox_idle_ttl_seconds: int = 1800
+
     # Agent
     agent_max_iterations: int = 10
     # 平台级上限：同一 Agent 轮次内并行执行的工具调用数量。
@@ -314,6 +321,10 @@ class Settings(BaseSettings):
     graph_community_max_communities: int = 100
     # 喂给 LLM 生成单社区摘要的成员实体数上限（控制 prompt 长度）。
     graph_community_max_members_for_summary: int = 30
+
+    @property
+    def sandbox_runtime_enabled(self) -> bool:
+        return bool(self.sandbox_enabled)
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

@@ -41,7 +41,7 @@ export interface ToolFile {
 }
 
 export interface ToolProgress {
-  phase: 'start' | 'heartbeat' | 'document' | 'complete'
+  phase: 'start' | 'heartbeat' | 'document' | 'complete' | 'output' | 'running'
   completed: number
   total: number
   filename?: string
@@ -49,6 +49,9 @@ export interface ToolProgress {
   cache_hit?: boolean
   elapsed_ms?: number
   message?: string
+  stream?: string
+  chunk?: string
+  sequence?: number
 }
 
 // 内容段落类型：思考、回答、工具调用、工具结果按 SSE 顺序交错排列
@@ -562,6 +565,8 @@ const TOOL_LABELS: Record<string, string> = {
   web_search: '网页搜索',
   read_attachment: '阅读附件',
   read_skill: '加载技能',
+  bash: '运行命令',
+  present_files: '发布产物',
 }
 
 // 从工具调用参数中提取一段简短描述，用于在步骤标题后展示「调用了什么」的具体信息

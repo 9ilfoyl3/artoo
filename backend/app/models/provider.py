@@ -68,6 +68,24 @@ class StreamChunk:
 class LLMProvider(ABC):
     """大语言模型 Provider 抽象基类"""
 
+    # Bounded fallback for callers that did not configure an output limit.
+    # Explicit model/request max_tokens always wins. This mirrors Pi's
+    # request-level maxTokens ceiling without mutating model configuration.
+    default_max_output_tokens: int = 16384
+
+    @classmethod
+    def effective_max_output_tokens(
+        cls,
+        configured: int | None,
+        requested: int | None,
+    ) -> int:
+        """Resolve the request budget using Pi's explicit fallback semantics."""
+        if requested is not None:
+            return requested
+        if configured is not None:
+            return configured
+        return cls.default_max_output_tokens
+
     @abstractmethod
     async def generate(self, messages: list[dict], **kwargs) -> str:
         """同步生成完整回复"""
