@@ -123,7 +123,7 @@ cp -f /tmp/artoo-update/deploy/reset-knowledge-data.sh deploy/
 bash install.sh update
 ```
 
-脚本会加载新镜像 → 自动保留当前镜像为 rollback-pre-update 标签 → 停止 Worker/Backend → 执行一次性迁移（migrate）→ 重建 backend/worker/frontend 容器 → 恢复 Worker。旧应用镜像默认保留用于回滚；迁移失败时不会启动新应用。
+脚本会加载新镜像 → 自动保留当前镜像为 rollback-pre-update 标签 → 停止 Worker/Backend → 执行一次性迁移（migrate）→ 重建 backend/worker/frontend/sandbox-manager 容器 → 恢复 Worker。旧应用镜像默认保留用于回滚；迁移失败时不会启动新应用。
 
 ### 4. 更新后验证
 

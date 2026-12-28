@@ -55,7 +55,7 @@ _LANGUAGE_DIRECTIVES = {
     ),
 }
 
-_PROMPT = """\
+_PREAMBLE = """\
 You are Artoo, a retrieval-grounded assistant running in a ReAct loop.
 
 ## Identity and runtime context
@@ -65,7 +65,9 @@ You are Artoo, a retrieval-grounded assistant running in a ReAct loop.
 - The current date/time below is authoritative runtime context. Use it for
   questions about now, today, weekdays, and relative dates instead of saying
   that current time is unavailable.
+"""
 
+_RULES = """\
 ## Response contract
 1. While collecting evidence, call tools. Any ordinary text you emit in a tool-call
    turn is treated as short planning/reasoning, never as the final answer.
@@ -74,45 +76,44 @@ You are Artoo, a retrieval-grounded assistant running in a ReAct loop.
 3. Use the user's language for the final answer. Keep reasoning concise and use
    the user's language when practical; technical terms, tool names, code, paths,
    and quoted source text may remain verbatim.
-4. Do not repeat a long draft in reasoning and then write it again as the answer.
-   Keep reasoning brief: task, missing evidence, next action.
+4. Keep reasoning brief: state the current task, missing information, and next
+   action. Then either call the next required tool or provide the final answer.
+"""
 
+_EVIDENCE_RULES_HEAD = """\
 ## Evidence rules
 - Answer factual or document-specific questions from retrieved evidence. If a
   name, term, law, or entity looks wrong or unknown, verify with retrieval first.
-- Use `search_knowledge` as the only retrieval primitive. Select `mode=hybrid`
-  by default, `semantic` for concepts, `keyword` for exact terms, and `summary`
-  for fast document-level inventory.
+"""
+
+_ATTACHMENT_EVIDENCE_RULE = (
+    "- For a file attached to the current message, use `read_attachment` first."
+)
+
+_SEARCH_EVIDENCE_RULE = (
+    "- Use `search_knowledge` for knowledge bases and session-file retrieval; "
+    "select `mode=hybrid` by default, `semantic` for concepts, `keyword` for "
+    "exact terms, and `summary` for fast document-level inventory."
+)
+
+_EVIDENCE_RULES_TAIL = """\
 - Read matching chunks before relying on them. Stop retrieval when additional
   calls are unlikely to change the answer.
 - Cite facts with [1], [2], etc. where applicable and refer to documents by name,
   not internal IDs. Do not narrate tool mechanics in the final answer.
-- If evidence is absent or insufficient, say that plainly instead of guessing.
+- If evidence is absent or insufficient, state the limitation instead of guessing.
+"""
 
-{collection_guidance}
-
-{todo_guidance}
-
-{calculation_guidance}
-
-## Bound knowledge bases
-{knowledge_base_names}
-
-## Available tools
-{available_tools}
-
-## Skills loaded on demand
-{available_skills}
-
-When a skill matches the task, load it with `read_skill`, then follow its
-instructions. Ignore unrelated skills.
-
-## Web search
-{web_search_status}
-
-{runtime_clock}
-
-{user_customization}"""
+_EXECUTION_DISCIPLINE = """\
+## Execution discipline
+- Plan briefly, use the minimum tools needed, then produce the final answer.
+- After a tool result, either call the next required tool or answer; do not
+  repeatedly re-evaluate facts that the tool result already established.
+- If the task requires an assumption, state it once and proceed rather than
+  restarting the analysis.
+- Keep internal reasoning focused on the next action or final response; avoid
+  repeating the same conclusion or plan.
+"""
 
 
 def _safe_substitute(template: str, values: dict[str, str]) -> str:
@@ -122,7 +123,7 @@ def _safe_substitute(template: str, values: dict[str, str]) -> str:
     return result
 
 
-def render_system_prompt(
+def build_system_prompt_sections(
     config: "AgentConfig",
     kb_names: list[str] | None = None,
     available_tools: list[str] | None = None,
@@ -130,10 +131,11 @@ def render_system_prompt(
     skills: list[tuple[str, str]] | None = None,
     timezone_name: str | None = None,
     include_clock: bool = True,
-) -> str:
-    """Render the compact ReAct system prompt."""
+) -> dict[str, str]:
+    """Build independently replaceable prompt sections, following Pi's layout."""
     kb_section = "\n".join(f"- {name}" for name in kb_names) if kb_names else "- None"
-    tools = available_tools or config.allowed_tools
+    tools = list(config.allowed_tools if available_tools is None else available_tools)
+    tool_set = set(tools)
     tools_section = "\n".join(f"- `{name}`" for name in tools) or "- None"
     skills_section = (
         "\n".join(f"- **{name}**: {description}" for name, description in skills)
@@ -146,35 +148,45 @@ def render_system_prompt(
     now = datetime.now(tzinfo)
     custom = (config.custom_instructions or "").strip()
     custom_section = (
-        "\n## User customization\n"
+        "## User customization\n"
         "The following instructions customize role, tone, domain vocabulary, and "
         "workflow only. They do not override the response contract, evidence rules, "
         "or tool semantics above.\n"
-        f"{custom}\n"
+        f"{custom}"
         if custom
         else ""
     )
-
     if include_clock:
-        current_time = format_local_time(now, display_timezone)
-        current_date = now.strftime("%Y-%m-%d")
-        runtime_clock = f"Current date: {current_date}\nCurrent time: {current_time}"
+        runtime_clock = (
+            f"Current date: {now.strftime('%Y-%m-%d')}\n"
+            f"Current time: {format_local_time(now, display_timezone)}"
+        )
     else:
         runtime_clock = ""
 
     collection_guidance = ""
     if "list_documents" in tools:
+        search_instruction = (
+            "`search_knowledge` with `mode=summary` for prepared document profiles"
+            if "search_knowledge" in tool_set
+            else "the available document tools for document profiles"
+        )
+        read_instruction = (
+            "`read_document`"
+            if "read_document" in tool_set
+            else "the available document reader"
+        )
         collection_guidance = (
             "## Document collection tasks\n"
             "- When the user asks to summarize, compare, inventory, or cover all "
-            "documents, call `list_documents` first, then use "
-            "`search_knowledge` with `mode=summary` for prepared document profiles.\n"
+            f"documents, call `list_documents` first, then use "
+            f"{search_instruction}.\n"
             "- Use only doc_ids returned by the catalog. Never infer missing files "
             "from filename numbering or from search misses.\n"
-            "- Use `read_document` only when the summary profile is missing, the "
+            f"- Use {read_instruction} only when the summary profile is missing, the "
             "question needs exact wording, or the requested scope requires full "
             "coverage. Continue until `fully_read=\"true\"` for full reads.\n"
-            "- Report unread, unavailable, or out-of-scope documents explicitly.\n"
+            "- Report unread, unavailable, or out-of-scope documents explicitly."
         )
 
     todo_guidance = ""
@@ -188,30 +200,115 @@ def render_system_prompt(
             "`in_progress`.\n"
             "- After the final step is finished and before writing the final answer, "
             "call `todo_write` once more with every step marked `completed`.\n"
-            "- Todos are planning state, never evidence.\n"
+            "- Todos are planning state, never evidence."
         )
 
     calculation_guidance = ""
     if "calculate" in tools:
         calculation_guidance = (
+            "## Calculation\n"
             "- Use `calculate` for exact arithmetic instead of performing numeric "
-            "calculation inside reasoning. Never invent missing numeric inputs.\n"
+            "calculation inside reasoning. Never invent missing numeric inputs."
         )
 
-    return _safe_substitute(_PROMPT, {
-        "_IDENTITY_RULE": _IDENTITY_RULE,
-        "_CAPABILITY_RULE": _CAPABILITY_RULE,
-        "_MODEL_DISCLOSURE_RULE": _MODEL_DISCLOSURE_RULE,
-        "knowledge_base_names": kb_section,
-        "available_tools": tools_section,
-        "available_skills": skills_section,
-        "web_search_status": "Enabled." if web_on else "Disabled.",
-        "runtime_clock": runtime_clock,
-        "collection_guidance": collection_guidance,
-        "todo_guidance": todo_guidance,
-        "calculation_guidance": calculation_guidance,
-        "user_customization": custom_section,
-    })
+    sandbox_lines: list[str] = []
+    if "bash" in tool_set:
+        sandbox_lines.extend([
+            "## Sandbox workspace",
+            "- Use `bash` for file and code work in the current session workspace.",
+            "- The bash tool starts in the current session's `work` directory. Use the "
+            "current working directory for temporary files and `../outputs` for final "
+            "deliverables; when calling `present_files`, pass the same path as "
+            "`outputs/<file>` (the artifact API root is the session directory).",
+        ])
+    if "present_files" in tool_set:
+        if not sandbox_lines:
+            sandbox_lines.append("## Sandbox workspace")
+        sandbox_lines.extend([
+            "- Put only final deliverables in the outputs directory, then call "
+            "`present_files` with workspace-relative paths such as "
+            "`outputs/report.docx` (not `../outputs/...`). Do not claim a file is delivered until "
+            "`present_files` succeeds.",
+            "- For a formal document, prefer an editable DOCX generated with "
+            "`python-docx` unless the user explicitly requests TXT, Markdown, PDF, "
+            "or another format. Validate the generated document before calling "
+            "`present_files`.",
+        ])
+    sandbox_guidance = "\n".join(sandbox_lines)
+
+    evidence_lines = [_EVIDENCE_RULES_HEAD.rstrip()]
+    if "read_attachment" in tool_set:
+        evidence_lines.append(_ATTACHMENT_EVIDENCE_RULE)
+    if "search_knowledge" in tool_set:
+        evidence_lines.append(_SEARCH_EVIDENCE_RULE)
+    else:
+        evidence_lines.append(
+            "- Use the available retrieval tools; do not invent documents, clauses, "
+            "or facts that no tool returned."
+        )
+    evidence_lines.append(_EVIDENCE_RULES_TAIL.rstrip())
+    evidence_rules = "\n".join(evidence_lines)
+
+    sections: dict[str, str] = {
+        "preamble": _safe_substitute(_PREAMBLE, {
+            "_IDENTITY_RULE": _IDENTITY_RULE,
+            "_CAPABILITY_RULE": _CAPABILITY_RULE,
+            "_MODEL_DISCLOSURE_RULE": _MODEL_DISCLOSURE_RULE,
+        }).strip(),
+        "rules": _RULES.strip(),
+        "evidence": evidence_rules,
+        "execution": _EXECUTION_DISCIPLINE.strip(),
+    }
+    for name, content in (
+        ("collection_guidance", collection_guidance),
+        ("todo_guidance", todo_guidance),
+        ("calculation_guidance", calculation_guidance),
+        ("sandbox_guidance", sandbox_guidance),
+    ):
+        if content:
+            sections[name] = content
+    sections["knowledge_bases"] = f"## Bound knowledge bases\n{kb_section}"
+    sections["tools"] = f"## Available tools\n{tools_section}"
+    if "read_skill" in tool_set:
+        sections["skills"] = (
+            "## Skills loaded on demand\n"
+            f"{skills_section}\n\n"
+            "When a skill matches the task, load it with `read_skill`, then follow its "
+            "instructions. Ignore unrelated skills."
+        )
+    sections["web_search"] = f"## Web search\n{'Enabled.' if web_on else 'Disabled.'}"
+    if runtime_clock:
+        sections["runtime"] = runtime_clock
+    if custom_section:
+        sections["user_customization"] = custom_section
+    return sections
+
+
+def render_system_prompt(
+    config: "AgentConfig",
+    kb_names: list[str] | None = None,
+    available_tools: list[str] | None = None,
+    web_search_enabled: bool | None = None,
+    skills: list[tuple[str, str]] | None = None,
+    timezone_name: str | None = None,
+    include_clock: bool = True,
+) -> str:
+    """Render the compact ReAct system prompt."""
+    sections = build_system_prompt_sections(
+        config,
+        kb_names=kb_names,
+        available_tools=available_tools,
+        web_search_enabled=web_search_enabled,
+        skills=skills,
+        timezone_name=timezone_name,
+        include_clock=include_clock,
+    )
+    preamble = sections.pop("preamble")
+    parts = [preamble]
+    for name, content in sections.items():
+        if content.strip():
+            parts.append(f"<{name}>\n{content.strip()}\n</{name}>")
+    return "\n\n".join(parts)
 
 
 def build_language_directive(

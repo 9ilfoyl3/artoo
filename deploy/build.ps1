@@ -27,6 +27,16 @@ Set-Location (Join-Path $PSScriptRoot "..")
 
 $platformArgs = @()
 if ($Arch) { $platformArgs = @("--platform", "linux/$Arch") }
+$AIOBaseImage = if ($env:AIO_BASE_IMAGE) {
+    $env:AIO_BASE_IMAGE
+} else {
+    "enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest"
+}
+$SandboxImage = if ($env:SANDBOX_IMAGE) {
+    $env:SANDBOX_IMAGE
+} else {
+    "artoo-aio:latest"
+}
 
 $OUT = "dist"
 New-Item -ItemType Directory -Force -Path $OUT | Out-Null
@@ -44,9 +54,15 @@ docker build @platformArgs @graphBuildArgs -t artoo-backend:latest backend/
 if ($LASTEXITCODE -ne 0) { throw "后端镜像构建失败" }
 docker build @platformArgs -t artoo-frontend:latest frontend/
 if ($LASTEXITCODE -ne 0) { throw "前端镜像构建失败" }
+docker build @platformArgs -t artoo-sandbox-manager:latest sandbox-manager/
+if ($LASTEXITCODE -ne 0) { throw "sandbox-manager 镜像构建失败" }
+docker pull @platformArgs $AIOBaseImage
+if ($LASTEXITCODE -ne 0) { throw "AIO base image pull failed: $AIOBaseImage" }
+docker build @platformArgs --build-arg "AIO_BASE_IMAGE=$AIOBaseImage" -f sandbox-manager\Dockerfile.aio -t $SandboxImage sandbox-manager\
+if ($LASTEXITCODE -ne 0) { throw "artoo-aio image build failed" }
 
 Write-Host "[2/4] 导出应用镜像..." -ForegroundColor Cyan
-docker save artoo-backend:latest artoo-frontend:latest -o "$OUT\app-images.tar"
+docker save artoo-backend:latest artoo-frontend:latest artoo-sandbox-manager:latest $SandboxImage -o "$OUT\app-images.tar"
 
 if (-not $AppOnly) {
     Write-Host "[3/4] 拉取并导出中间件镜像..." -ForegroundColor Cyan

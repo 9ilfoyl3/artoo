@@ -48,7 +48,11 @@ class OllamaLLM(LLMProvider):
         """
         enable_thinking = kwargs.pop("enable_thinking", None)
         temperature = kwargs.pop("temperature", None)
-        max_tokens = kwargs.pop("max_tokens", self.max_output_tokens)
+        max_tokens = kwargs.pop("max_tokens", None)
+        max_tokens = self.effective_max_output_tokens(
+            self.max_output_tokens,
+            max_tokens,
+        )
 
         options = kwargs.pop("options", None)
         if not isinstance(options, dict):
@@ -60,7 +64,7 @@ class OllamaLLM(LLMProvider):
 
         payload: dict = {
             "model": self.model,
-            "messages": messages,
+            "messages": self._normalize_messages(messages),
             "stream": stream,
             **kwargs,
         }
@@ -69,6 +73,35 @@ class OllamaLLM(LLMProvider):
         if enable_thinking is not None:
             payload["think"] = bool(enable_thinking)
         return payload
+
+    @staticmethod
+    def _normalize_messages(messages: list[dict]) -> list[dict]:
+        """Translate OpenAI-style tool-call replay into Ollama's message shape.
+
+        Artoo stores tool arguments as a JSON string so providers can replay
+        the same assistant message. Ollama expects the arguments object on
+        replayed tool calls and returns HTTP 400 for a stringified object.
+        """
+        normalized: list[dict] = []
+        for message in messages:
+            current = message
+            if message.get("tool_calls"):
+                current = dict(message)
+                tool_calls: list[dict] = []
+                for call in message.get("tool_calls") or []:
+                    call_copy = dict(call)
+                    function = dict(call.get("function") or {})
+                    arguments = function.get("arguments")
+                    if isinstance(arguments, str):
+                        try:
+                            function["arguments"] = json.loads(arguments)
+                        except json.JSONDecodeError:
+                            function["arguments"] = {}
+                    call_copy["function"] = function
+                    tool_calls.append(call_copy)
+                current["tool_calls"] = tool_calls
+            normalized.append(current)
+        return normalized
 
     async def generate(self, messages: list[dict], **kwargs) -> str:
         """同步生成完整回复

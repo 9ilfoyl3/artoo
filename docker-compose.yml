@@ -3,7 +3,7 @@
 #
 # 用 profiles 区分两组服务，不再拆多份文件：
 #   infra —— 中间件：etcd / minio / milvus / postgres / redis
-#   app   —— 应用：  backend / worker / frontend
+#   app   —— 应用：  backend / worker / frontend / sandbox-manager
 #
 # 配置全部走 .env（env_file 一把注入），compose 内只写「容器内固定值」
 # （服务名、容器端口、连接串），用户无需也不应在 .env 里配它们。
@@ -283,6 +283,10 @@ services:
       # 默认 false 即不连；账号口令走 .env 的 NEO4J_USERNAME/NEO4J_PASSWORD。
       - NEO4J_URI=bolt://neo4j:7687
       - AUTO_MIGRATE_ON_STARTUP=false
+      # Optional user-scoped AIO execution surface. Disabled by default so
+      # the existing retrieval/chat deployment remains backward compatible.
+      - SANDBOX_ENABLED=${SANDBOX_ENABLED:-false}
+      - SANDBOX_MANAGER_URL=http://sandbox-manager:8100
     volumes:
       - upload_data:/app/data
       - ./logs:/app/logs
@@ -386,6 +390,34 @@ services:
     logging: *default-logging
     # 会话附件通常是交互式小文件，但要独立于文档大文件解析峰值。
     mem_limit: 3g
+    restart: unless-stopped
+
+  sandbox-manager:
+    container_name: arag-sandbox-manager
+    image: artoo-sandbox-manager:latest
+    build: ./sandbox-manager
+    profiles: ["app"]
+    # This is the only Artoo service allowed to access the Docker daemon.
+    # It creates one official AIO container per (tenant_id, subject_id) and
+    # owns the per-session workspace lifecycle.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - SANDBOX_IMAGE=${SANDBOX_IMAGE:-artoo-aio:latest}
+      - SANDBOX_DATA_ROOT=/var/lib/artoo/sandboxes
+      - SANDBOX_IDLE_TTL_SECONDS=${SANDBOX_IDLE_TTL_SECONDS:-1800}
+      - SANDBOX_REAP_INTERVAL_SECONDS=${SANDBOX_REAP_INTERVAL_SECONDS:-60}
+      - SANDBOX_MAX_ACTIVE_CONTAINERS=${SANDBOX_MAX_ACTIVE_CONTAINERS:-20}
+      - SANDBOX_MAX_CONCURRENCY=${SANDBOX_MAX_CONCURRENCY:-2}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/artoo/sandboxes:/var/lib/artoo/sandboxes
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+    mem_limit: 512m
     restart: unless-stopped
 
   frontend:

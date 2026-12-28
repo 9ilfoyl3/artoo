@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.agent.config import AgentConfig
 from app.agent.engine import AgentEngine
-from app.agent.events import EventBus
+from app.agent.events import EventBus, EventType
 from app.agent.harness import (
     RepeatToolTracker,
     canonical_tool_signature,
@@ -17,7 +17,10 @@ from app.agent.memory.compress import prune_context
 from app.agent.memory.consolidator import MemoryConsolidator
 from app.agent.memory.message_roles import normalize_system_messages
 from app.agent.memory.token_estimator import TokenEstimator
-from app.agent.prompts.progressive_rag import render_system_prompt
+from app.agent.prompts.progressive_rag import (
+    build_system_prompt_sections,
+    render_system_prompt,
+)
 from app.agent.tools.base import BaseTool, ToolResult
 from app.agent.tools.knowledge_search import KnowledgeSearchTool, SearchTarget
 from app.agent.tools.registry import ToolRegistry
@@ -96,6 +99,32 @@ class _RecordingMessagesLLM:
         yield StreamChunk(content="final", finish_reason="stop")
 
 
+class _ScriptedLLM:
+    def __init__(self, responses: list[list[StreamChunk]]):
+        self.responses = responses
+        self.calls = 0
+        self.messages_by_call: list[list[dict]] = []
+
+    async def stream_with_tools(self, messages, tools, **kwargs):
+        self.messages_by_call.append([dict(message) for message in messages])
+        chunks = self.responses[self.calls]
+        self.calls += 1
+        for chunk in chunks:
+            yield chunk
+
+
+class _SlowStreamingLLM:
+    def __init__(self, delay: float):
+        self.delay = delay
+        self.calls = 0
+
+    async def stream_with_tools(self, messages, tools, **kwargs):
+        self.calls += 1
+        yield StreamChunk(reasoning="thinking", response_type="thinking")
+        await asyncio.sleep(self.delay)
+        yield StreamChunk(content="answer", finish_reason="stop")
+
+
 class _SummaryLLM:
     async def generate(self, messages, **kwargs) -> str:
         return "earlier conversation summary"
@@ -142,6 +171,85 @@ def test_agent_system_prompt_can_exclude_volatile_clock() -> None:
 
     assert "Current date:" not in prompt
     assert "Current time:" not in prompt
+
+
+def test_system_prompt_remains_domain_neutral() -> None:
+    prompt = render_system_prompt(
+        AgentConfig(),
+        available_tools=["search_knowledge", "bash", "present_files"],
+        include_clock=False,
+    )
+
+    assert "draft" not in prompt.lower()
+    assert "判决" not in prompt
+    assert "legal" not in prompt.lower()
+
+
+def test_system_prompt_sections_follow_pi_modular_layout() -> None:
+    sections = build_system_prompt_sections(
+        AgentConfig(),
+        kb_names=["合同库"],
+        available_tools=[
+            "search_knowledge",
+            "read_attachment",
+            "bash",
+            "present_files",
+            "read_skill",
+        ],
+        skills=[("contract-review", "Review contract clauses")],
+        include_clock=False,
+    )
+
+    assert set(sections) >= {
+        "preamble",
+        "rules",
+        "evidence",
+        "execution",
+        "sandbox_guidance",
+        "knowledge_bases",
+        "tools",
+        "skills",
+        "web_search",
+    }
+    assert sections["preamble"].startswith("You are Artoo")
+    assert "read_attachment" in sections["evidence"]
+    assert "search_knowledge" in sections["evidence"]
+    assert "execution" not in sections["preamble"]
+    assert "`bash`" in sections["sandbox_guidance"]
+    assert "`present_files`" in sections["sandbox_guidance"]
+    assert "editable DOCX" in sections["sandbox_guidance"]
+    assert "python-docx" in sections["sandbox_guidance"]
+
+    prompt = render_system_prompt(
+        AgentConfig(),
+        available_tools=[
+            "search_knowledge",
+            "read_attachment",
+            "bash",
+            "present_files",
+            "read_skill",
+        ],
+        include_clock=False,
+    )
+    assert "<rules>" in prompt
+    assert "<evidence>" in prompt
+    assert "<execution>" in prompt
+    assert "<sandbox_guidance>" in prompt
+    assert prompt.index("<evidence>") < prompt.index("<execution>")
+
+
+def test_system_prompt_does_not_advertise_unregistered_tools() -> None:
+    sections = build_system_prompt_sections(
+        AgentConfig(),
+        available_tools=["search_knowledge"],
+        include_clock=False,
+    )
+
+    assert "read_attachment" not in sections["evidence"]
+    assert "sandbox_guidance" not in sections
+    assert "skills" not in sections
+    assert "bash" not in sections["evidence"]
+    assert "search_knowledge" in sections["evidence"]
 
 
 def test_reasoning_effort_is_only_sent_when_configured() -> None:
@@ -192,6 +300,184 @@ def test_engine_repeat_reminder_breaks_exact_loop() -> None:
 
     assert state.final_answer == "finished"
     assert llm.calls == 4
+
+
+def test_length_plain_text_continues_once_and_keeps_prefix() -> None:
+    llm = _ScriptedLLM([
+        [StreamChunk(content="第一段", finish_reason="length")],
+        [StreamChunk(content="第二段", finish_reason="stop")],
+    ])
+    bus = EventBus()
+    events: list = []
+
+    async def collect(event):
+        events.append(event)
+
+    bus.on(None, collect)
+    engine = AgentEngine(
+        AgentConfig(system_prompt="stable", max_iterations=3),
+        llm,
+        ToolRegistry(),
+        bus,
+    )
+
+    state = asyncio.run(engine.execute("session", "继续写"))
+
+    assert state.final_answer == "第一段第二段"
+    assert state.degraded is False
+    assert llm.calls == 2
+    assert llm.messages_by_call[1][-2] == {
+        "role": "assistant",
+        "content": "第一段",
+    }
+    assert "cut off by the output limit" in llm.messages_by_call[1][-1]["content"]
+    assert not any(event.type == EventType.ERROR for event in events)
+    assert [
+        event.data["finish_reason"]
+        for event in events
+        if event.type == EventType.TURN_END
+    ] == ["stop"]
+
+
+def test_length_ending_after_one_continuation_is_explicitly_degraded() -> None:
+    llm = _ScriptedLLM([
+        [StreamChunk(content="第一段", finish_reason="length")],
+        [StreamChunk(content="第二段", finish_reason="length")],
+    ])
+    bus = EventBus()
+    events: list = []
+
+    async def collect(event):
+        events.append(event)
+
+    bus.on(None, collect)
+    engine = AgentEngine(
+        AgentConfig(system_prompt="stable", max_iterations=3),
+        llm,
+        ToolRegistry(),
+        bus,
+    )
+
+    state = asyncio.run(engine.execute("session", "继续写"))
+
+    assert state.final_answer == "第一段第二段"
+    assert state.degraded is True
+    assert llm.calls == 2
+    assert any(
+        event.type == EventType.ERROR
+        and event.data["code"] == "LLM_OUTPUT_LIMIT"
+        for event in events
+    )
+    assert [
+        event.data["finish_reason"]
+        for event in events
+        if event.type == EventType.TURN_END
+    ] == ["length"]
+
+
+def test_length_empty_response_fails_without_nudging() -> None:
+    llm = _ScriptedLLM([
+        [StreamChunk(content="", finish_reason="length")],
+    ])
+    bus = EventBus()
+    events: list = []
+
+    async def collect(event):
+        events.append(event)
+
+    bus.on(None, collect)
+    engine = AgentEngine(
+        AgentConfig(system_prompt="stable", max_iterations=3),
+        llm,
+        ToolRegistry(),
+        bus,
+    )
+
+    state = asyncio.run(engine.execute("session", "回答"))
+
+    assert llm.calls == 1
+    assert state.degraded is True
+    assert "输出达到上限" in state.final_answer
+    assert any(
+        event.type == EventType.ERROR
+        and event.data["code"] == "LLM_OUTPUT_LIMIT"
+        for event in events
+    )
+
+
+def test_length_tool_call_is_rejected_without_execution() -> None:
+    class _FailIfCalledTool(_EchoTool):
+        async def execute(self, args: dict) -> ToolResult:
+            raise AssertionError("truncated tool call must not execute")
+
+    llm = _ScriptedLLM([
+        [
+            StreamChunk(
+                content="partial plan",
+                tool_calls=[LLMToolCall("call-1", "echo", '{"value": 1}')],
+                finish_reason="length",
+            ),
+        ],
+        [StreamChunk(content="done", finish_reason="stop")],
+    ])
+    registry = ToolRegistry()
+    registry.register(_FailIfCalledTool())
+    bus = EventBus()
+    events: list = []
+
+    async def collect(event):
+        events.append(event)
+
+    bus.on(None, collect)
+    engine = AgentEngine(
+        AgentConfig(system_prompt="stable", max_iterations=3),
+        llm,
+        registry,
+        bus,
+    )
+
+    state = asyncio.run(engine.execute("session", "question"))
+
+    record = state.steps[0].tool_calls[0]
+    assert record.result is not None
+    assert record.result.success is False
+    assert "output limit" in record.result.error
+    assert state.final_answer == "done"
+    assert any(
+        event.type == EventType.TOOL_RESULT
+        and event.data["success"] is False
+        for event in events
+    )
+
+
+def test_length_on_last_iteration_terminates_without_overflowing_loop() -> None:
+    llm = _ScriptedLLM([
+        [StreamChunk(content="被截断", finish_reason="length")],
+    ])
+    bus = EventBus()
+    events: list = []
+
+    async def collect(event):
+        events.append(event)
+
+    bus.on(None, collect)
+    engine = AgentEngine(
+        AgentConfig(system_prompt="stable", max_iterations=1),
+        llm,
+        ToolRegistry(),
+        bus,
+    )
+
+    state = asyncio.run(engine.execute("session", "回答"))
+
+    assert llm.calls == 1
+    assert state.final_answer == "被截断"
+    assert state.degraded is True
+    assert [
+        event.data["finish_reason"]
+        for event in events
+        if event.type == EventType.TURN_END
+    ] == ["length"]
 
 
 def test_context_pruning_only_touches_history_tool_results() -> None:

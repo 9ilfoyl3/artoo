@@ -1,10 +1,14 @@
-.PHONY: install install-backend install-frontend install-graph dev dev-backend dev-worker dev-session-worker dev-frontend \
+.PHONY: install install-backend install-frontend install-graph dev dev-backend dev-worker dev-session-worker dev-frontend dev-sandbox-manager dev-sandbox-image \
 	infra infra-graph infra-down milvus-init milvus-describe milvus-reset milvus-prune-dims \
 	purge-dry-run purge-data purge-keep-objects reindex-dry-run reindex-all \
 	test clean build build-app build-graph build-app-graph
 
 # Python 解释器（可通过 make install-backend PYTHON=python3.12 覆盖）
 PYTHON ?= python3
+AIO_BASE_IMAGE ?= enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest
+SANDBOX_IMAGE ?= artoo-aio:latest
+SANDBOX_DATA_ROOT ?= /tmp/artoo-sandboxes
+SANDBOX_PORT ?= 8100
 
 # ============================================================
 # 安装
@@ -42,9 +46,9 @@ infra-graph:
 	docker compose --profile infra --profile graph up -d
 	@echo "Neo4j: localhost:7687（Bolt） | localhost:7474（浏览器管理台）"
 
-# 同时启动后端 + 文档 Worker + 会话附件 Worker + 前端
+# 同时启动后端 + 文档 Worker + 会话附件 Worker + 前端 + sandbox-manager
 dev:
-	@make -j4 dev-backend dev-worker dev-session-worker dev-frontend
+	@make -j5 dev-backend dev-worker dev-session-worker dev-frontend dev-sandbox-manager
 
 dev-backend:
 	@echo "后端 http://localhost:8000"
@@ -61,6 +65,19 @@ dev-session-worker:
 dev-frontend:
 	@echo "前端 http://localhost:3000"
 	cd frontend && npm run dev
+
+dev-sandbox-image:
+	docker build --build-arg AIO_BASE_IMAGE="$(AIO_BASE_IMAGE)" \
+		-f sandbox-manager/Dockerfile.aio -t "$(SANDBOX_IMAGE)" sandbox-manager
+
+dev-sandbox-manager: dev-sandbox-image
+	@echo "Sandbox Manager http://localhost:$(SANDBOX_PORT)"
+	cd sandbox-manager && PYTHONDONTWRITEBYTECODE=1 \
+		SANDBOX_IMAGE="$(SANDBOX_IMAGE)" \
+		SANDBOX_DATA_ROOT="$(SANDBOX_DATA_ROOT)" \
+		SANDBOX_IDLE_TTL_SECONDS=1800 \
+		SANDBOX_REAP_INTERVAL_SECONDS=60 \
+		../.venv/bin/uvicorn app.http_api:create_app --factory --host 0.0.0.0 --port $(SANDBOX_PORT)
 
 # ============================================================
 # Milvus 拓扑（共享 collection + Partition Key + 按维度分表）
