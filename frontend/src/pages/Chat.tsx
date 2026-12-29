@@ -1,17 +1,17 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { Warehouse } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { knowledgeBaseApi, llmConfigApi, sessionApi, agentPresetApi, sessionFileApi, truncateSessionTitle } from '@/lib/api'
 import type { SessionFileResponse, MessageAttachment } from '@/lib/api'
 import MessageBubble from '@/components/chat/MessageBubble'
 import type { Message, Reference, ContentSegment } from '@/components/chat/MessageBubble'
 import ChatInput from '@/components/chat/ChatInput'
-import ChatAnchorRail, { type QueryAnchor } from '@/components/chat/ChatAnchorRail'
+import SessionArtifactsPanel from '@/components/chat/SessionArtifactsPanel'
+import { MessageScroller } from '@/components/agents/message-scroller'
 import { normalizeTaskList, type TaskListItem } from '@/components/chat/TaskList'
 import type { PendingSessionFile } from '@/components/chat/SessionFileList'
 import { isImageFilename } from '@/components/chat/SessionFileList'
-import SuggestedQuestions from '@/components/chat/SuggestedQuestions'
 import ChatMessagesSkeleton from '@/components/skeletons/ChatMessagesSkeleton'
 import SideRays from '@/components/SideRays'
 import { useSessionUploadEvents } from '@/hooks/useSessionUploadEvents'
@@ -19,8 +19,18 @@ import { useSession } from '@/lib/session-context'
 import { useConfirm } from '@/lib/confirm-context'
 import { authHeaders, handleUnauthorized } from '@/lib/auth'
 import { useArtifactStore } from '@/stores/artifactStore'
-import { cn } from '@/lib/utils'
 import { isStructuredToolContent } from '@/lib/structuredResult'
+import { cn } from '@/lib/utils'
+
+const MESSAGE_SCROLLER_LABELS = {
+  label: '对话消息',
+  jumpToLatest: '回到底部',
+  navigationLabel: '消息导航',
+  preview: '消息',
+  goToUser: '第 {index} 条用户消息，共 {total} 条',
+  goToAssistant: '第 {index} 条助手消息，共 {total} 条',
+  goToMessage: '第 {index} 条消息，共 {total} 条',
+}
 
 function browserTimezone(): string | undefined {
   try {
@@ -53,6 +63,7 @@ function Chat() {
   const [isStreaming, setIsStreaming] = useState(false)
   const [todos, setTodos] = useState<TaskListItem[]>([])
   const [isLoadingMessages, setIsLoadingMessages] = useState(false)
+  const [artifactsOpen, setArtifactsOpen] = useState(false)
   const [selectedModel, setSelectedModel] = useState('')
   const [selectedPreset, setSelectedPreset] = useState('')
   // 已选知识库（按选中顺序，首个即后端主库 kb_ids[0]，检索权重更高）。
@@ -68,36 +79,12 @@ function Chat() {
   // 服务端临时文件处理后即删，无法回源取图，故在上传时就地从客户端 blob 生成。
   const [imagePreviewUrls, setImagePreviewUrls] = useState<Record<string, string>>({})
   const imagePreviewUrlsRef = useRef<Record<string, string>>({})
-  const scrollContainerRef = useRef<HTMLDivElement>(null)
-  // 消息内容容器：用 ResizeObserver 监听其高度变化。Streamdown 的代码高亮 / Mermaid 是
-  // 异步动态 import 的——首屏代码块先以「未高亮的高大纯文本」渲染（scrollHeight 偏大），
-  // 高亮 resolve 后重排为紧凑的横向滚动块、高度骤降。任何「一次性 smooth 滚到底」都会
-  // 被这次高度坍缩打断、停在半路。改为监听内容尺寸、每次变化即「瞬时」贴底，才能稳定到底。
-  const contentRef = useRef<HTMLDivElement>(null)
-  // 标记上一次滚动是否由程序触发（贴底）。程序化贴底也会派发 scroll 事件，
-  // 若不区分，会和「用户上滑打破粘附」的判定混淆（尤其内容高度坍缩时）。
-  const programmaticScrollRef = useRef(false)
-  // 入场平滑滚动「正在进行」标志：smooth 动画期间会连续派发大量 scroll 事件，且中途 scrollTop
-  // 尚未到底，若据此重算粘附会被误判为用户上滑而打破粘附，随后高度坍缩就停在半路。
-  // 动画进行期间用此标志全程抑制粘附重算，直到真正到底或超时。
-  const autoScrollingRef = useRef(false)
-  // 进入/切换会话的「入场动画」标志：为 true 时首次贴底用平滑滚动（从顶部滑到底部的过渡），
-  // 待内容（含异步代码高亮）高度稳定后播放一次，避免被高度坍缩打断。之后转为瞬时贴底。
-  const entryAnimateRef = useRef(false)
-  // 入场平滑滚动的防抖定时器：每次内容高度变化都重置，停止变化一段时间后才真正平滑滚到底。
-  const entryScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // 入场 rAF 平滑滚动的句柄：每帧重读实时 scrollHeight 缓动逼近底部，跟随懒加载增长。
-  const entryRafRef = useRef<number | null>(null)
-  // 入场平滑滚动的兜底超时：动画异常未到底时强制结束抑制。
-  const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // 是否「粘附底部」：true 时新内容自动滚到底；用户上滑后置 false，回到底部后恢复 true。
-  // 用 ref 持有权威值（供流式异步/滚动回调即时读取），state 仅驱动按钮等 UI 渲染。
-  const stickToBottomRef = useRef(true)
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
-  // 当前视口内激活的提问轮下标（驱动侧边锚点高亮）
-  const [activeAnchorIndex, setActiveAnchorIndex] = useState(-1)
-  // 每条 user 消息根节点 ref（按 message 下标存）：供锚点跳转定位 + 滚动高亮计算
-  const messageRefs = useRef<Record<number, HTMLDivElement | null>>({})
+  // MessageScroller 的滚动视口与消息日志节点，流式期间用来定位最新一条消息。
+  const scrollViewportRef = useRef<HTMLElement>(null)
+  const scrollContentRef = useRef<HTMLDivElement | null>(null)
+  // 每次工作的消息条数变化时递增，用来让 MessageScroller 的跟随逻辑重新钉到底部
+  // （发送新一轮、切换会话时）。
+  const [followKey, setFollowKey] = useState(0)
   // 标记：刚在该会话发起发送（消息已在本地），跳过 loadMessages 避免覆盖
   const pendingSendSessionRef = useRef<string | null>(null)
   // 当前展示的会话 id 镜像：供流式异步回调判断「输出归属的会话是否仍在前台」，
@@ -117,7 +104,7 @@ function Chat() {
   // 当前在飞的问答流 AbortController：点「停止」时 abort，触发后端 SSE 取消 + 落库部分答案。
   const chatAbortRef = useRef<AbortController | null>(null)
 
-  const { currentSessionId, setCurrentSessionId, newSessionNonce, refreshSessions, addOptimisticSession, replaceOptimisticSession, removeOptimisticSession } = useSession()
+  const { sessions, currentSessionId, setCurrentSessionId, newSessionNonce, refreshSessions, addOptimisticSession, replaceOptimisticSession, removeOptimisticSession } = useSession()
   const confirm = useConfirm()
   const queryClient = useQueryClient()
   const closeArtifact = useArtifactStore((s) => s.closeArtifact)
@@ -218,174 +205,12 @@ function Chat() {
     }
   }, [llmConfigs, selectedModel])
 
-  // 贴底（智能滚动）：用 ResizeObserver 监听内容容器高度变化，只要处于「粘附底部」状态，
-  // 每次高度变化（流式增量 / markdown / 代码高亮异步定型 / 高度坍缩）都「瞬时」贴到最新底部。
-  // 瞬时 scrollTop = scrollHeight 永远会被正确钳制到当前最大值，不像 smooth 动画会被中途的
-  // 高度坍缩打断而停在半路。这是「滚不到底」的根本解法。
-  //
-  // 入场动画（entryAnimateRef）：进入/切换会话时希望保留「从顶部平滑滑到底部」的过渡。
-  // 但平滑动画会被异步代码高亮的高度坍缩打断，故用防抖——内容高度每变一次就重置定时器，
-  // 待高度稳定（>120ms 无变化）后播放一次平滑滚动；其间不瞬时贴底，让用户看到从顶部下滑。
-  useEffect(() => {
-    const content = contentRef.current
-    const container = scrollContainerRef.current
-    if (!content || !container) return
-    const pin = () => {
-      if (!stickToBottomRef.current) return
-      if (entryAnimateRef.current) {
-        // 入场动画阶段：防抖，等高度初步稳定后启动一次「自定义 rAF 平滑滚动」。
-        // 不用原生 scrollTo({behavior:'smooth'})——它的目标在发起时就固定了，而懒加载会让
-        // 下方内容边滚边挂载、高度持续增长，原生动画滚到「旧底部」就停，随后兜底瞬时贴底，
-        // 表现为「平滑一段后突然触底」。改为每帧重新读取实时 scrollHeight 并缓动逼近，
-        // 内容增长时持续平滑跟随，最终精确落到真实底部。
-        if (entryScrollTimerRef.current) clearTimeout(entryScrollTimerRef.current)
-        entryScrollTimerRef.current = setTimeout(() => {
-          entryAnimateRef.current = false
-          if (!stickToBottomRef.current) return
-          autoScrollingRef.current = true
-          let stableFrames = 0
-          let lastTarget = -1
-          const step = () => {
-            if (!stickToBottomRef.current) { autoScrollingRef.current = false; return }
-            const c = scrollContainerRef.current
-            if (!c) { autoScrollingRef.current = false; return }
-            const target = c.scrollHeight - c.clientHeight
-            const cur = c.scrollTop
-            const diff = target - cur
-            // 缓动：每帧前进剩余距离的一部分，但夹在 [最小步长, 最大步长] 之间。
-            // 上限防止距离大时初段冲太快，整体更慢更匀。
-            const stepPx = Math.min(Math.max(diff * 0.06, 8), 28)
-            programmaticScrollRef.current = true
-            if (diff <= 1) {
-              c.scrollTop = target
-            } else {
-              c.scrollTop = cur + Math.min(stepPx, diff)
-            }
-            // 目标连续稳定（懒加载不再增高）且已贴底 → 结束。
-            if (target === lastTarget && diff <= 1) {
-              stableFrames += 1
-            } else {
-              stableFrames = 0
-              lastTarget = target
-            }
-            if (stableFrames >= 2) {
-              c.scrollTop = c.scrollHeight
-              autoScrollingRef.current = false
-              return
-            }
-            entryRafRef.current = requestAnimationFrame(step)
-          }
-          entryRafRef.current = requestAnimationFrame(step)
-        }, 200)
-        return
-      }
-      // 入场 rAF 动画进行中：高度变化由 step 每帧自行读取跟随，这里不额外贴底（避免打断缓动）。
-      if (autoScrollingRef.current) return
-      // 常规阶段（流式增量等）：瞬时贴底，绝不被打断。
-      programmaticScrollRef.current = true
-      container.scrollTop = container.scrollHeight
-    }
-    const ro = new ResizeObserver(pin)
-    ro.observe(content)
-    return () => {
-      ro.disconnect()
-      if (entryScrollTimerRef.current) clearTimeout(entryScrollTimerRef.current)
-      if (autoScrollTimerRef.current) clearTimeout(autoScrollTimerRef.current)
-      if (entryRafRef.current) cancelAnimationFrame(entryRafRef.current)
-    }
-  }, [isLoadingMessages, currentSessionId])
-
-  // 滚动监听：维护「粘附底部」状态、回到底部按钮可见性、当前激活提问锚点。
-  useEffect(() => {
-    const el = scrollContainerRef.current
-    if (!el) return
-    // 距底 <= 阈值视为「在底部」（流式高度抖动留出余量）
-    const NEAR_BOTTOM = 80
-    const onScroll = (initial = false) => {
-      // 程序化贴底触发的 scroll：不重算粘附状态（避免高度坍缩时被误判为离底打破粘附），
-      // 仅消费一次标记。锚点高亮等仍按当前位置更新。
-      const wasProgrammatic = programmaticScrollRef.current
-      programmaticScrollRef.current = false
-      const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-      const atBottom = distanceToBottom <= NEAR_BOTTOM
-      // 入场平滑滚动进行中：全程不重算粘附（中途 scrollTop 未到底，重算会误判为离底）。
-      // 一旦到底即认为动画完成，解除抑制。
-      if (autoScrollingRef.current) {
-        if (atBottom) {
-          autoScrollingRef.current = false
-          if (autoScrollTimerRef.current) clearTimeout(autoScrollTimerRef.current)
-        }
-      } else if (!wasProgrammatic && !initial) {
-        // initial：effect 挂载/消息变更时的同步首调。此刻内容常在顶部（scrollTop=0）且尚未
-        // 贴底，绝不能据此把 stick 置 false——那会抢在 ResizeObserver 首次 pin 之前打破粘附，
-        // 导致「进入会话停在顶部不贴底」。stick 只由真实滚动事件（用户上滑/到底）更新。
-        stickToBottomRef.current = atBottom
-        setShowScrollToBottom(!atBottom)
-      }
-
-      // 激活提问锚点：以视口上部「阅读基线」（容器高度 ~30%）为判定线，
-      // 取该线以上、最靠近基线的那条 user 消息（即当前正在阅读的那一轮）。
-      // 按下标升序遍历保证「最靠下」语义正确；若无任何提问越过基线（处于首轮顶部），
-      // 回退到第一条提问。
-      const containerTop = el.getBoundingClientRect().top
-      const readingLine = el.clientHeight * 0.3
-      const entries = Object.entries(messageRefs.current)
-        .filter(([, node]) => node)
-        .map(([idxStr, node]) => ({ idx: Number(idxStr), top: node!.getBoundingClientRect().top - containerTop }))
-        .sort((a, b) => a.idx - b.idx)
-      if (entries.length === 0) {
-        setActiveAnchorIndex(-1)
-        return
-      }
-      let active = entries[0].idx
-      for (const e of entries) {
-        if (e.top <= readingLine) active = e.idx
-        else break
-      }
-      // 已滚到底部：强制激活最后一轮提问（保证新问题/末轮高亮）
-      if (atBottom) active = entries[entries.length - 1].idx
-      setActiveAnchorIndex(active)
-    }
-    const scrollHandler = () => onScroll(false)
-    el.addEventListener('scroll', scrollHandler, { passive: true })
-    onScroll(true)
-    return () => el.removeEventListener('scroll', scrollHandler)
-  }, [messages])
-
-  // 强制滚到底部并恢复粘附（回到底部按钮 / 发送新消息时调用）
-  function scrollToBottom() {
-    stickToBottomRef.current = true
-    setShowScrollToBottom(false)
-    scrollContainerRef.current?.scrollTo({
-      top: scrollContainerRef.current.scrollHeight,
-      behavior: 'smooth',
-    })
-  }
-
-  // 跳转到指定提问轮（侧边锚点点击）
-  function scrollToMessage(index: number) {
-    const node = messageRefs.current[index]
-    const container = scrollContainerRef.current
-    if (!node || !container) return
-    // 上滑定位即视为离开底部，避免随后流式把视口又拉回底部
-    stickToBottomRef.current = false
-    const containerTop = container.getBoundingClientRect().top
-    const nodeTop = node.getBoundingClientRect().top
-    container.scrollTo({
-      top: container.scrollTop + (nodeTop - containerTop) - 16,
-      behavior: 'smooth',
-    })
-  }
-
   // 会话切换时加载消息
   useEffect(() => {
     // 切换/进入会话时关闭可能残留的 Artifact 预览（上一会话打开的附件预览不应带到新会话）
     closeArtifact()
-    // 进入/切换会话默认粘附底部：上一会话上滑残留的 stick=false 不带过来，
-    // 配合 ResizeObserver 在内容（含异步代码高亮）定型后定位到最新消息。
-    stickToBottomRef.current = true
-    // 标记本次为入场：内容定型后播放一次「从顶部平滑滑到底部」的过渡（防抖等高度稳定）。
-    entryAnimateRef.current = true
+    // 进入/切换会话时让 MessageScroller 重新钉到底部。
+    setFollowKey((key) => key + 1)
     if (currentSessionId === null) {
       setMessages([])
       setInput('')
@@ -496,6 +321,8 @@ function Chat() {
                     existing.structuredContent = isStructuredToolContent(structuredContent)
                       ? structuredContent
                       : undefined
+                    const stepOutput = (step as Record<string, unknown>).output
+                    existing.output = typeof stepOutput === 'string' ? stepOutput : undefined
                   }
                 } else if (step.type === 'llm_retry') {
                   segments.push({
@@ -666,7 +493,9 @@ function Chat() {
       }))
     if (boundAttachments.length > 0) userMessage.attachments = boundAttachments
 
-    const assistantMessage: Message = { role: 'assistant', content: '', references: [] }
+    // 空 segments 让流式占位立即走段渲染路径：发送后马上显示 AgentProgress，
+    // 不必等首个 SSE 事件到达才出现。
+    const assistantMessage: Message = { role: 'assistant', content: '', references: [], segments: [] }
 
     // 该轮流式输出绑定的会话 id（闭包内固定，不随用户切换会话变化）。
     const streamSessionId = sessionId!
@@ -680,9 +509,8 @@ function Chat() {
       setTodos([])
     }
     setMessages(baseMessages)
-    // 发起新一轮：恢复粘附底部，并把侧边锚点立即定位到这条新提问
-    stickToBottomRef.current = true
-    setActiveAnchorIndex(baseMessages.length - 2) // 末尾是空 assistant，其前一条即本轮 user
+    // 发起新一轮：让 MessageScroller 重新钉到底部。
+    setFollowKey((key) => key + 1)
     setInput('')
     setIsStreaming(true)
 
@@ -902,6 +730,7 @@ function Chat() {
                             structuredContent: isStructuredToolContent(parsed.structured_content)
                               ? parsed.structured_content
                               : undefined,
+                            output: typeof parsed.output === 'string' ? parsed.output : undefined,
                           }
                         : seg
                     )
@@ -1291,12 +1120,9 @@ function Chat() {
     }
   }
 
-  async function handleUploadSessionFiles(files: FileList) {
-    // 关键：在任何 await 之前同步拷贝 FileList。files 是 input.files 的实时引用，
-    // ChatInput 在调用本函数后会立即执行 e.target.value=''（为支持重复选同名文件），
-    // 该操作会清空这个 FileList。若等到 await ensureSessionId() 之后再读，files 已为空，
-    // 导致上传循环不执行（表现为：会话建了、列表查了，但上传 POST 永不发出）。
-    const fileArr = Array.from(files)
+  async function handleUploadSessionFiles(files: File[]) {
+    // ChatInput 在触发回调前已同步拷贝文件，粘贴来源的剪贴板数据和 input.files 都不会悬空。
+    const fileArr = [...files]
     if (fileArr.length === 0) return
 
     const sessionId = await ensureSessionId()
@@ -1409,16 +1235,8 @@ function Chat() {
   )
 
   const isEmpty = messages.length === 0
-
-  // 侧边锚点：每条 user 消息一个锚点，文本取该轮提问内容
-  const queryAnchors = useMemo<QueryAnchor[]>(
-    () =>
-      messages
-        .map((m, idx) => ({ m, idx }))
-        .filter(({ m }) => m.role === 'user')
-        .map(({ m, idx }) => ({ index: idx, text: m.content })),
-    [messages]
-  )
+  const currentSessionTitle =
+    sessions.find((session) => session.id === currentSessionId)?.title?.trim() || ''
 
   // 共用的输入框 props
   const chatInputProps = {
@@ -1452,23 +1270,21 @@ function Chat() {
     todos,
   }
 
-  // 空态：标题 + 提问示例气泡 + 居中输入框
+  // 空态：标题 + 居中输入框
   // 加载历史消息期间不显示空态，避免「Artoo 欢迎页」闪现
   if (isEmpty && !isLoadingMessages) {
+    const hour = new Date().getHours()
+    const greeting = hour < 12 ? '上午' : hour < 18 ? '下午' : '晚上'
     return (
       <div className="relative h-full flex flex-col items-center justify-center px-4 overflow-hidden">
         {/* 新对话页背景：Side Rays 动态光线（reactbits）。仅暗色模式显示，浅色模式会蒙灰故隐藏 */}
         <div className="pointer-events-none absolute inset-0 z-0 hidden dark:block">
           <SideRays />
         </div>
-        <div className="relative z-10 w-full max-w-3xl flex flex-col items-center -mt-12">
-          <h1 className="text-3xl font-semibold text-foreground text-center mb-8">
-            我是 <span className="font-serif">Artoo</span>，你的知识库问答助手
+        <div className="relative z-10 w-full max-w-[56rem] flex flex-col items-center -mt-12">
+          <h1 className="text-3xl font-semibold text-foreground text-center mb-10">
+            {greeting}好，我们今天要处理什么？
           </h1>
-
-          <div className="mb-8 w-full">
-            <SuggestedQuestions onSelect={(q) => setInput(q)} />
-          </div>
 
           <ChatInput {...chatInputProps} centered />
         </div>
@@ -1477,78 +1293,103 @@ function Chat() {
   }
 
   return (
-    <div className="h-full flex flex-col relative">
-      {/* 消息列表 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-auto pb-44">
-        {isLoadingMessages ? (
-          <ChatMessagesSkeleton />
-        ) : (
-          <div ref={contentRef} className="max-w-3xl mx-auto py-6 px-4 space-y-5 animate-in fade-in-0 duration-500">
-            {(() => {
-              // 最新一条 assistant 消息的下标：仅它可重试（历史轮不可重试，避免破坏后续历史）
-              let lastAssistantIdx = -1
-              for (let i = messages.length - 1; i >= 0; i--) {
-                if (messages[i].role === 'assistant') { lastAssistantIdx = i; break }
-              }
-              return messages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  ref={(node) => {
-                    if (msg.role === 'user') messageRefs.current[idx] = node
-                  }}
-                >
-                  <MessageBubble
-                    message={msg}
-                    index={idx}
-                    isStreaming={isStreaming}
-                    isLast={idx === messages.length - 1}
-                    isLastAssistant={idx === lastAssistantIdx && !isStreaming}
-                    expandedRefs={expandedRefs}
-                    onToggleRef={toggleRef}
-                    imagePreviewUrls={imagePreviewUrls}
-                    sessionId={currentSessionId}
-                    sessionFiles={mergedSessionFiles}
-                    onFeedback={handleFeedback}
-                    onRetry={handleRetry}
-                  />
-                </div>
-              ))
-            })()}
-          </div>
-        )}
-      </div>
-
-      {/* 浮层：与对话列表共用 max-w-3xl 居中容器，使锚点列 / 回到底部按钮与「对话框」右边对齐 */}
-      <div className="pointer-events-none absolute inset-0 z-20">
-        <div className="relative mx-auto h-full max-w-3xl px-4">
-          {/* 侧边锚点导航：贴对话框右侧外缘，每轮提问一个圆点，点击定位 */}
-          <div className="pointer-events-none absolute left-full top-1/2 ml-3 -translate-y-1/2">
-            <ChatAnchorRail
-              anchors={queryAnchors}
-              activeIndex={activeAnchorIndex}
-              onJump={scrollToMessage}
-            />
-          </div>
-
-          {/* 回到底部按钮：离开底部后浮现于输入框上方、对话框右边对齐 */}
-          <button
-            type="button"
-            aria-label="回到底部"
-            onClick={scrollToBottom}
-            className={cn(
-              'absolute bottom-32 right-4 flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-lg transition-all duration-300 ease-out hover:text-foreground hover:shadow-xl',
-              showScrollToBottom
-                ? 'pointer-events-auto translate-y-0 opacity-100'
-                : 'pointer-events-none translate-y-2 opacity-0'
-            )}
+    <div className="relative h-full flex">
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+        {/* 顶栏：仅左侧会话标题；开合按钮固定在整页右上角。 */}
+        <header className="flex h-12 shrink-0 items-center px-4 pr-12">
+          <h1
+            className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
+            title={currentSessionTitle}
           >
-            <ChevronDown className="h-4 w-4" />
-          </button>
+            {currentSessionTitle}
+          </h1>
+        </header>
+
+        <div className="relative min-h-0 flex-1">
+          {/* 消息列表：beUI MessageScroller 负责流式跟随、消息导航 rail 与回到底部按钮。
+              消息列与输入框同宽（56rem），rail 贴在其右缘。 */}
+          <MessageScroller
+            navigation="rail"
+            navigationSide="left"
+            navigationTargets="user"
+            followOutput
+            busy={isStreaming}
+            smooth={false}
+            onFollowChange={() => undefined}
+            viewportRef={scrollViewportRef}
+            className="h-full"
+            viewportClassName="px-4 pb-44"
+            contentClassName="max-w-[56rem] mx-auto py-6"
+            labels={MESSAGE_SCROLLER_LABELS}
+            jumpButtonClassName="bottom-32"
+          >
+            <div key={followKey} ref={scrollContentRef} className="space-y-5 animate-in fade-in-0 duration-500">
+            {isLoadingMessages ? (
+              <ChatMessagesSkeleton />
+            ) : (
+              <>
+                {(() => {
+                  // 最新一条 assistant 消息的下标：仅它可重试（历史轮不可重试，避免破坏后续历史）
+                  let lastAssistantIdx = -1
+                  for (let i = messages.length - 1; i >= 0; i--) {
+                    if (messages[i].role === 'assistant') { lastAssistantIdx = i; break }
+                  }
+                  return messages.map((msg, idx) => (
+                    <div
+                      key={idx}
+                      data-slot="message"
+                      data-from={msg.role}
+                    >
+                      <MessageBubble
+                        message={msg}
+                        index={idx}
+                        isStreaming={isStreaming}
+                        isLast={idx === messages.length - 1}
+                        isLastAssistant={idx === lastAssistantIdx && !isStreaming}
+                        expandedRefs={expandedRefs}
+                        onToggleRef={toggleRef}
+                        imagePreviewUrls={imagePreviewUrls}
+                        sessionId={currentSessionId}
+                        onFeedback={handleFeedback}
+                        onRetry={handleRetry}
+                      />
+                    </div>
+                  ))
+                })()}
+              </>
+            )}
+            </div>
+          </MessageScroller>
+
+          {/* 输入区域（悬浮在滚动视口之上） */}
+          <ChatInput {...chatInputProps} />
         </div>
       </div>
 
-      {/* 输入区域 */}
-      <ChatInput {...chatInputProps} />
+      <SessionArtifactsPanel
+        open={artifactsOpen}
+        sessionId={currentSessionId}
+        refreshKey={isStreaming ? 'streaming' : messages.length}
+        onCollapse={() => setArtifactsOpen(false)}
+      />
+
+      {/* 固定右上角：侧栏收起时在会话详情右上角，展开后落在侧栏右上角，位置不变。 */}
+      <button
+        type="button"
+        aria-label={artifactsOpen ? '收起会话产物' : '查看会话产物'}
+        aria-expanded={artifactsOpen}
+        aria-controls="session-artifacts-panel"
+        title="会话产物"
+        onClick={() => setArtifactsOpen((open) => !open)}
+        className={cn(
+          'absolute right-3 top-2 z-30 flex size-8 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring cursor-pointer',
+          artifactsOpen
+            ? 'bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary'
+            : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+        )}
+      >
+        <Warehouse aria-hidden="true" className="size-4" />
+      </button>
     </div>
   )
 }

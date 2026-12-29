@@ -32,11 +32,11 @@ function KbSelectionList({ knowledgeBases, selectedKbIds, onRemove }: KbSelectio
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="flex items-center gap-1.5 flex-wrap px-2.5 pt-2.5">
+      <div className="flex items-center gap-1.5 flex-wrap">
         {chips.map((c) => (
           <Tooltip key={c.id}>
             <TooltipTrigger asChild>
-              <div className="group inline-flex items-center gap-1.5 h-8 pl-2 pr-1 rounded-xl border border-border bg-card text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40 max-w-[15em]">
+              <div className="group inline-flex items-center gap-1.5 h-8 pl-2 pr-1 rounded-lg border border-border bg-card text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40 max-w-[15em]">
                 <Database className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate font-medium">{c.name}</span>
                 <button

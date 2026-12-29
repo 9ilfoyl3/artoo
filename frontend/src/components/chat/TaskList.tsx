@@ -119,7 +119,7 @@ export default function TaskList({ todos }: TaskListProps) {
         onMouseLeave={scheduleClose}
       >
         {hovered && (
-          <div className="absolute bottom-full left-1/2 z-30 mb-2.5 w-80 max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden rounded-xl border border-border/80 bg-card shadow-lg animate-in fade-in-0 slide-in-from-bottom-1 duration-150">
+          <div className="absolute bottom-full left-1/2 z-30 mb-2.5 w-80 max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-border/80 bg-card shadow-lg animate-in fade-in-0 slide-in-from-bottom-1 duration-150">
             <div className="flex items-center gap-2 px-3.5 py-2.5">
               <span className="text-xs font-semibold text-foreground">任务清单</span>
               <span className="text-[11px] tabular-nums text-muted-foreground">
@@ -162,7 +162,7 @@ export default function TaskList({ todos }: TaskListProps) {
 
         <div
           title={allCompleted ? '全部任务已完成' : `正在执行：${active?.content ?? ''}`}
-          className="flex h-8 cursor-default items-center gap-2 rounded-full border border-border/70 bg-card/90 pl-3 pr-3 text-[13px] shadow-sm backdrop-blur transition-colors hover:border-border hover:bg-card"
+          className="flex h-8 cursor-default items-center gap-2 rounded-xl border border-border/70 bg-card/90 pl-3 pr-3 text-[13px] shadow-sm backdrop-blur transition-colors hover:border-border hover:bg-card"
         >
           {allCompleted ? (
             <Check className="h-3.5 w-3.5 shrink-0 stroke-[3] text-emerald-500" />
