@@ -18,7 +18,7 @@ function SettingsFormSkeleton({
   return (
     <div className="space-y-5 animate-in fade-in-0 duration-300">
       {Array.from({ length: groups }).map((_, g) => (
-        <div key={g} className="rounded-xl border border-border bg-card p-5">
+        <div key={g} className="rounded-2xl border border-border bg-card p-5">
           {/* 分组头部 */}
           <div className="flex items-center gap-3 mb-4">
             <Skeleton className="w-9 h-9 rounded-lg shrink-0" />

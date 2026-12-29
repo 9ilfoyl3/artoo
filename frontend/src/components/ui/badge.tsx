@@ -1,32 +1,32 @@
-import { type HTMLAttributes } from "react"
-import { cva, type VariantProps } from "class-variance-authority"
+import type { ComponentProps, ReactNode } from "react"
+import { AnimatedBadge, type AnimatedBadgeStatus } from "@/components/motion/animated-badge"
 import { cn } from "@/lib/utils"
 
-const badgeVariants = cva(
-  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
-  {
-    variants: {
-      variant: {
-        default: "border-transparent bg-primary text-primary-foreground",
-        secondary: "border-transparent bg-secondary text-secondary-foreground",
-        destructive: "border-transparent bg-destructive text-destructive-foreground",
-        outline: "text-foreground",
-      },
-    },
-    defaultVariants: {
-      variant: "default",
-    },
-  }
-)
+interface BadgeProps extends Omit<ComponentProps<"span">, "onDragStart" | "onDragEnd" | "onDrag" | "onAnimationStart" | "onAnimationEnd" | "onTransitionEnd"> {
+  variant?: "default" | "secondary" | "destructive" | "outline"
+  icon?: ReactNode
+  showIcon?: boolean
+}
 
-interface BadgeProps
-  extends HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> {}
+const VARIANT_STATUS: Record<NonNullable<BadgeProps["variant"]>, AnimatedBadgeStatus> = {
+  default: "info",
+  secondary: "neutral",
+  destructive: "danger",
+  outline: "neutral",
+}
 
-function Badge({ className, variant, ...props }: BadgeProps) {
+function Badge({ className, variant = "default", icon, showIcon = true, ...props }: BadgeProps) {
+  const hasCustomTone = /\b(bg-|text-|border-)/.test(className ?? "")
   return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
+    <AnimatedBadge
+      {...(props as Omit<ComponentProps<"span">, "onDragStart" | "onDragEnd" | "onDrag" | "onAnimationStart" | "onAnimationEnd" | "onTransitionEnd">)}
+      size="sm"
+      status={VARIANT_STATUS[variant]}
+      icon={icon}
+      showIcon={showIcon && Boolean(icon)}
+      className={cn("h-5 px-2 text-[11px] leading-none", hasCustomTone && "bg-transparent", className)}
+    />
   )
 }
 
-export { Badge, badgeVariants }
+export { Badge }

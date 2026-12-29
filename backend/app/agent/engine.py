@@ -934,6 +934,9 @@ class AgentEngine:
                 "duration_ms": duration_ms,
                 "iteration": step.iteration,
                 "files": (result.data or {}).get("files", []),
+                # 供前端 Trace 展开后的「输出」区展示；失败时回退到错误信息。
+                # 仅限工具结果通道，不改变模型上下文中真实的工具输出。
+                "output": result.output if result.success else (result.error or ""),
             }
             if result.structured_content is not None:
                 event_data["structured_content"] = result.structured_content

@@ -80,6 +80,23 @@ async def test_present_files_rejects_other_session_prefix():
 
 
 @pytest.mark.asyncio
+async def test_present_files_returns_every_published_artifact():
+    artifacts = FakeArtifactService()
+    tool = PresentFilesTool(FakeSandboxClient(), artifacts)
+    ctx = ToolContext(tenant_id="t1", subject_id="u1", session_id="s1")
+
+    result = await tool.execute(
+        {"paths": ["outputs/judgment.docx", "outputs/notice.pdf"]},
+        ctx=ctx,
+    )
+
+    assert result.success
+    assert len(artifacts.published) == 2
+    published = result.structured_content["data"]["artifacts"]
+    assert [item["name"] for item in published] == ["judgment.docx", "notice.pdf"]
+
+
+@pytest.mark.asyncio
 async def test_sandbox_bash_reports_streaming_events_to_progress():
     class StreamClient(FakeSandboxClient):
         async def exec(self, **kwargs):

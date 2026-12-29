@@ -2,7 +2,7 @@ import { copyToClipboard } from '@/lib/clipboard'
 import { useState, useCallback, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { useArtifactStore, isPreviewable } from '@/stores/artifactStore'
 import {
   Upload,
@@ -50,6 +50,7 @@ import {
   DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import FileItem from '@/components/documents/FileItem'
 import FolderItem from '@/components/documents/FolderItem'
 import FolderBreadcrumb from '@/components/documents/FolderBreadcrumb'
@@ -107,25 +108,26 @@ function DocumentSummaryHover({
   doc: MergedFile
   children: React.ReactNode
 }) {
+  const [dismissed, setDismissed] = useState(false)
   return (
-    <TooltipProvider delayDuration={1000} skipDelayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>{children}</TooltipTrigger>
-        <TooltipContent
-          side="right"
-          align="start"
-          sideOffset={8}
-          collisionPadding={12}
-          className="w-[300px] overflow-hidden rounded-xl border bg-popover p-0 shadow-xl"
-        >
-          <DocumentSummaryPreview
-            docId={doc.id}
-            filename={doc.filename}
-            uploadedAt={doc.created_at}
-          />
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <span
+      className="contents"
+      onContextMenu={() => setDismissed(true)}
+      onPointerLeave={() => setDismissed(false)}
+    >
+      <TooltipProvider delayDuration={1000} skipDelayDuration={250}>
+        <Tooltip disabled={dismissed}>
+          <TooltipTrigger asChild>{children}</TooltipTrigger>
+          <TooltipContent className="max-w-[300px]">
+            <DocumentSummaryPreview
+              docId={doc.id}
+              filename={doc.filename}
+              uploadedAt={doc.created_at}
+            />
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    </span>
   )
 }
 
@@ -873,24 +875,22 @@ function Documents() {
       {/* 面包屑导航 */}
       <div className="flex items-center justify-between mb-4 shrink-0">
         <FolderBreadcrumb items={breadcrumb} onNavigate={navigateToFolder} />
-        <div className="flex items-center border border-border rounded-lg p-0.5 shrink-0">
-          <button
-            onClick={(e) => { e.stopPropagation(); setViewMode('grid') }}
-            className={`p-1.5 rounded-md cursor-pointer transition-colors ${viewMode === 'grid' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
-          >
-            <LayoutGrid className="h-4 w-4" />
-          </button>
-          <button
-            onClick={(e) => { e.stopPropagation(); setViewMode('list') }}
-            className={`p-1.5 rounded-md cursor-pointer transition-colors ${viewMode === 'list' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
-          >
-            <List className="h-4 w-4" />
-          </button>
-        </div>
+        <Tabs
+          value={viewMode}
+          onValueChange={(next) => setViewMode(next as 'grid' | 'list')}
+          variant="segment"
+          className="shrink-0"
+          aria-label="文档视图"
+        >
+          <TabsList>
+            <TabsTrigger value="grid" icon={<LayoutGrid className="h-4 w-4" />} aria-label="网格视图" />
+            <TabsTrigger value="list" icon={<List className="h-4 w-4" />} aria-label="列表视图" />
+          </TabsList>
+        </Tabs>
       </div>
 
       {/* 内容区域 */}
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className="scroll-stable flex-1 min-h-0 overflow-x-hidden overflow-y-auto">
         {isLoading ? (
           viewMode === 'grid' ? (
             <DocumentGridSkeleton count={18} />
@@ -1079,7 +1079,7 @@ function Documents() {
           </div>
         ) : (
           /* 列表视图 */
-          <div className="border border-border rounded-xl overflow-hidden animate-in fade-in-0 duration-500">
+          <div className="border border-border rounded-2xl overflow-hidden animate-in fade-in-0 duration-500">
             <table className="w-full text-sm">
               <thead className="bg-muted/80 border-b border-border">
                 <tr>

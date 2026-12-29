@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { inviteApi } from '@/lib/api'
 import { validatePassword, validateUsername, validateTenantName } from '@/lib/validation'
 import { Button } from '@/components/ui/button'

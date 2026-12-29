@@ -16,7 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import TableSkeleton from '@/components/skeletons/TableSkeleton'
 import { AvatarPicker } from '@/components/AvatarPicker'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 
 // 用户管理页面（租户级，仅 admin）：建用户（固定 member）、启停、重置密码、转移知识库。
 // 固定角色模型下，租管创建的用户一律为 member；设立 admin 由超管经平台流程完成。
@@ -129,13 +129,12 @@ function Users() {
         </Button>
       </div>
 
-      <div className="mb-4 relative max-w-xs">
-        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+      <div className="mb-4 max-w-xs">
         <Input
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1) }}
           placeholder="搜索用户名"
-          className="pl-8"
+          leftIcon={<Search className="h-4 w-4" />}
         />
       </div>
 

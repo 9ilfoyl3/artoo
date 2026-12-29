@@ -64,5 +64,8 @@ class PresentFilesTool(BaseTool):
         return ToolResult(
             success=True,
             output=f"Published {len(published)} file(s).",
-            structured_content={"kind": "artifact_published", "data": published[0]},
+            structured_content={
+                "kind": "artifact_published",
+                "data": published[0] if len(published) == 1 else {"artifacts": published},
+            },
         )

@@ -11,9 +11,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import CardGridSkeleton from '@/components/skeletons/CardGridSkeleton'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 
 interface AgentPresetItem {
   id: string
@@ -318,7 +319,7 @@ function AgentConfig() {
           {presets.map((preset) => (
             <div
               key={preset.id}
-              className="group relative flex flex-col rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
+              className="group relative flex flex-col rounded-2xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
             >
               {preset.is_default ? (
                 <div className="absolute top-4 right-4" title="全局默认智能体">
@@ -349,11 +350,11 @@ function AgentConfig() {
                   <Badge variant="secondary" className="text-xs">默认</Badge>
                 )}
                 {preset.is_builtin ? (
-                  <Badge variant="outline" className="text-xs gap-1"><Globe className="h-3 w-3" />内置</Badge>
+                  <Badge variant="outline" className="text-xs gap-1" icon={<Globe className="h-3 w-3" />} showIcon>内置</Badge>
                 ) : preset.is_shared ? (
-                  <Badge variant="outline" className="text-xs gap-1 text-primary border-primary/30"><Share2 className="h-3 w-3" />已开放</Badge>
+                  <Badge variant="outline" className="text-xs gap-1 text-primary border-primary/30" icon={<Share2 className="h-3 w-3" />} showIcon>已开放</Badge>
                 ) : (
-                  <Badge variant="outline" className="text-xs gap-1 text-muted-foreground"><Lock className="h-3 w-3" />私有</Badge>
+                  <Badge variant="outline" className="text-xs gap-1 text-muted-foreground" icon={<Lock className="h-3 w-3" />} showIcon>私有</Badge>
                 )}
               </div>
               {/* 描述：固定两行高度，保证多卡片对齐 */}
@@ -461,30 +462,17 @@ function AgentConfig() {
             </div>
             <div>
               <Label className="mb-2 block">运行模式</Label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setForm({ ...form, agent_mode: 'agent' })}
-                  className={`flex-1 px-3 py-2 rounded-md text-xs border cursor-pointer transition-colors ${
-                    form.agent_mode === 'agent'
-                      ? 'bg-primary/10 border-primary/30 text-primary'
-                      : 'bg-muted/30 border-border text-muted-foreground hover:border-primary/20'
-                  }`}
-                >
-                  智能推理（多步 ReAct）
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setForm({ ...form, agent_mode: 'hybrid' })}
-                  className={`flex-1 px-3 py-2 rounded-md text-xs border cursor-pointer transition-colors ${
-                    form.agent_mode === 'hybrid'
-                      ? 'bg-primary/10 border-primary/30 text-primary'
-                      : 'bg-muted/30 border-border text-muted-foreground hover:border-primary/20'
-                  }`}
-                >
-                  快速问答（单轮检索）
-                </button>
-              </div>
+              <Tabs
+                value={form.agent_mode}
+                onValueChange={(next) => setForm({ ...form, agent_mode: next as 'agent' | 'hybrid' })}
+                variant="segment"
+                className="w-full"
+              >
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="agent">智能推理（多步 ReAct）</TabsTrigger>
+                  <TabsTrigger value="hybrid">快速问答（单轮检索）</TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>

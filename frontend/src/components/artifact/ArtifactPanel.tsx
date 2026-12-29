@@ -1,13 +1,22 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { X, Download, FileText, Loader2 } from 'lucide-react'
+import { X, Download, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { documentApi, sessionFileApi } from '@/lib/api'
+import { FileTypeIcon } from '@/lib/fileTypeIcon'
+import { useResizableSidebar } from '@/lib/hooks/use-resizable-sidebar'
+import { SidebarResizeHandle } from '@/components/ui/sidebar-resize-handle'
 import { useArtifactStore, type ArtifactTarget } from '@/stores/artifactStore'
 
 // 预览引擎整体懒加载：open-file-viewer 与 pdf worker 只在首次打开面板时下载。
 const OpenFileViewerPreview = lazy(() => import('./previews/OpenFileViewerPreview'))
 
-const PANEL_WIDTH = 'w-[clamp(420px,42vw,860px)]'
+const PANEL_MAX_WIDTH = 860
+const PANEL_COLLAPSE_WIDTH = 260
+
+function defaultPanelWidth() {
+  if (typeof window === 'undefined') return 640
+  return Math.min(PANEL_MAX_WIDTH, Math.max(420, Math.round(window.innerWidth * 0.42)))
+}
 
 function PanelSpinner() {
   return (
@@ -32,6 +41,18 @@ function PanelSpinner() {
 
 function ArtifactPanel() {
   const { open, target, closeArtifact } = useArtifactStore()
+  const {
+    width: panelWidth,
+    dragging: panelDragging,
+    handleProps: resizeHandleProps,
+  } = useResizableSidebar({
+    initialWidth: defaultPanelWidth(),
+    maxWidth: PANEL_MAX_WIDTH,
+    collapseWidth: PANEL_COLLAPSE_WIDTH,
+    side: 'right',
+    enabled: open,
+    onCollapse: closeArtifact,
+  })
 
   // 关闭动画期间保留内容，动画结束后再清空，避免内容在滑出过程中闪烁/塌陷。
   const [mountedTarget, setMountedTarget] = useState<ArtifactTarget | null>(target)
@@ -102,18 +123,29 @@ function ArtifactPanel() {
   return (
     <div
       className={cn(
-        'shrink-0 h-full overflow-hidden border-l border-border bg-card',
-        'transition-[width] duration-300 ease-in-out',
-        open ? PANEL_WIDTH : 'w-0'
+        'relative shrink-0 h-full overflow-hidden bg-card',
+        open && 'border-l border-border',
+        !panelDragging && 'transition-[width] duration-300 ease-in-out',
       )}
+      style={{ width: open ? panelWidth : 0 }}
       onTransitionEnd={handleTransitionEnd}
       aria-hidden={!open}
     >
+      {open ? (
+        <SidebarResizeHandle
+          edge="left"
+          dragging={panelDragging}
+          label="调整预览面板宽度"
+          value={panelWidth}
+          max={PANEL_MAX_WIDTH}
+          {...resizeHandleProps}
+        />
+      ) : null}
       {/* 固定宽度内层：面板收起时不被压缩内容，保证滑动平滑 */}
-      <div className={cn('h-full flex flex-col', PANEL_WIDTH)}>
+      <div className="h-full flex flex-col" style={{ width: panelWidth }}>
         {/* 头部 */}
         <div className="flex items-center gap-2 px-4 h-12 border-b border-border shrink-0">
-          <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+          <FileTypeIcon fileName={mountedTarget?.filename} className="h-4 w-4 shrink-0" />
           <span className="flex-1 truncate text-sm font-medium" title={mountedTarget?.filename}>
             {mountedTarget?.filename ?? '预览'}
           </span>

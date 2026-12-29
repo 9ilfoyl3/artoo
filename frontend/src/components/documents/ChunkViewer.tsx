@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Streamdown } from 'streamdown'
 import { cjk } from '@streamdown/cjk'
 import { copyToClipboard } from '@/lib/clipboard'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { FileText, Copy, Sparkles, Tag } from 'lucide-react'
 import { documentApi } from '@/lib/api'
 import type { PageResult, DocumentEvent } from '@/lib/api'
@@ -146,7 +146,7 @@ function ChunkViewer({ documentId, onClose }: ChunkViewerProps) {
                 {events.map((event) => (
                   <div
                     key={event.id}
-                    className="rounded-xl border border-border/60 bg-card px-4 py-3"
+                    className="rounded-2xl border border-border/60 bg-card px-4 py-3"
                   >
                     <div className="text-sm font-medium text-foreground">
                       {event.title || '（无标题）'}
@@ -179,7 +179,7 @@ function ChunkViewer({ documentId, onClose }: ChunkViewerProps) {
             <ChunkListSkeleton count={4} />
           ) : chunks.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16">
-              <div className="w-12 h-12 rounded-xl bg-muted/60 flex items-center justify-center mb-3">
+              <div className="w-12 h-12 rounded-2xl bg-muted/60 flex items-center justify-center mb-3">
                 <FileText className="h-6 w-6 text-muted-foreground/50" />
               </div>
               <p className="text-sm text-muted-foreground">暂无切片数据</p>
@@ -189,7 +189,7 @@ function ChunkViewer({ documentId, onClose }: ChunkViewerProps) {
               {chunks.map((chunk, idx) => (
                 <div
                   key={chunk.id || idx}
-                  className="group relative rounded-xl border border-border/60 bg-card hover:border-border transition-colors"
+                  className="group relative rounded-2xl border border-border/60 bg-card hover:border-border transition-colors"
                 >
                   {/* 切片头部 */}
                   <div className="flex items-center justify-between px-4 py-2.5 border-b border-border/40 bg-muted/20 rounded-t-xl">

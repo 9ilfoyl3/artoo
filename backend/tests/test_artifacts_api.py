@@ -54,3 +54,55 @@ async def test_download_supports_chinese_filename(monkeypatch):
     assert response.body == b"judgment"
     assert "filename*=UTF-8''" in response.headers["content-disposition"]
     assert "%E5%88%A4%E5%86%B3%E4%B9%A6.txt" in response.headers["content-disposition"]
+
+
+@pytest.mark.asyncio
+async def test_list_for_session_includes_latest_version_metadata(monkeypatch):
+    from app.artifacts import service as artifact_service
+
+    artifact = SimpleNamespace(
+        id="a1",
+        session_id="s1",
+        name="report.docx",
+        kind="docx",
+    )
+    versions = [
+        SimpleNamespace(artifact_id="a1", version=2, size=2048, mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        SimpleNamespace(artifact_id="a1", version=1, size=1024, mime_type="application/octet-stream"),
+    ]
+
+    class _Result:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: self._rows)
+
+    class _Session:
+        calls = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def execute(self, statement):
+            _Session.calls += 1
+            return _Result([artifact] if _Session.calls == 1 else versions)
+
+    monkeypatch.setattr(artifact_service, "async_session", lambda: _Session())
+
+    listed = await artifact_service.ArtifactService().list_for_session("t1", "u1", "s1")
+
+    assert listed == [
+        {
+            "id": "a1",
+            "session_id": "s1",
+            "name": "report.docx",
+            "kind": "docx",
+            "version": 2,
+            "size": 2048,
+            "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }
+    ]

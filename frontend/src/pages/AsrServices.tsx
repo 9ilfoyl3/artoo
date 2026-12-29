@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { Plus, Pencil, Trash2, Star, Shield, Zap, AudioLines, Globe, Loader2, CheckCircle, XCircle } from 'lucide-react'
 import { asrConfigApi } from '@/lib/api'
 import type { ASRConfigItem, ASRTestResult } from '@/lib/api'
@@ -12,6 +12,7 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/motion/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import CardGridSkeleton from '@/components/skeletons/CardGridSkeleton'
 
@@ -259,7 +260,7 @@ function AsrServices() {
           {configs.map((config) => (
             <div
               key={config.id}
-              className="group relative rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
+              className="group relative rounded-2xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
             >
               {/* 默认/Fallback 标记 */}
               {config.is_default && (
@@ -440,26 +441,18 @@ function AsrServices() {
                 className="mt-1.5"
               />
             </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="asr_is_default"
-                checked={form.is_default}
-                onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
-                className="rounded border-border"
-              />
-              <Label htmlFor="asr_is_default" className="text-sm font-normal cursor-pointer">设为默认服务</Label>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="asr_is_fallback"
-                checked={form.is_fallback}
-                onChange={(e) => setForm({ ...form, is_fallback: e.target.checked })}
-                className="rounded border-border"
-              />
-              <Label htmlFor="asr_is_fallback" className="text-sm font-normal cursor-pointer">设为备用服务</Label>
-            </div>
+            <Checkbox
+              id="asr_is_default"
+              checked={form.is_default}
+              onCheckedChange={(checked) => setForm({ ...form, is_default: checked })}
+              label="设为默认服务"
+            />
+            <Checkbox
+              id="asr_is_fallback"
+              checked={form.is_fallback}
+              onCheckedChange={(checked) => setForm({ ...form, is_fallback: checked })}
+              label="设为备用服务"
+            />
 
             {/* 对话框内测试结果 */}
             {dialogTestResult && (

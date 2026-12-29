@@ -448,7 +448,7 @@ const MagicBento: React.FC<MagicBentoProps> = ({
         ref={gridRef}
       >
         {cards.map((card, index) => {
-          const baseClassName = `card group relative flex h-full min-h-[200px] w-full flex-col justify-between overflow-hidden rounded-[20px] border border-white/10 bg-[#0a0f15]/70 p-6 transition-transform duration-300 ease-in-out hover:-translate-y-0.5 ${
+          const baseClassName = `card group relative flex h-full min-h-[200px] w-full flex-col justify-between overflow-hidden rounded-2xl border border-white/10 bg-[#0a0f15]/70 p-6 transition-transform duration-300 ease-in-out hover:-translate-y-0.5 ${
             enableBorderGlow ? 'card--border-glow' : ''
           } ${card.spanClass ?? ''}`
 

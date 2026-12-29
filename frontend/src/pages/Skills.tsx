@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { Plus, Pencil, Trash2, Sparkles, XCircle, Wand2, Loader2 } from 'lucide-react'
 import { skillsApi } from '@/lib/api'
 import type { CustomSkillItem } from '@/lib/api'
@@ -188,7 +188,7 @@ function Skills() {
           {skills.map((skill) => (
             <div
               key={skill.id}
-              className="group relative rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
+              className="group relative rounded-2xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
             >
               {/* 类型图标 */}
               <div className="w-10 h-10 rounded-lg bg-primary/8 flex items-center justify-center mb-3">

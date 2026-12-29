@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { Plus, Pencil, Trash2, Star, Shield, Zap, ScanText, Globe, Loader2, CheckCircle, XCircle, AlertTriangle, FileText, Image as ImageIcon } from 'lucide-react'
 import { ocrConfigApi } from '@/lib/api'
 import type { OCRConfigItem, OCRTestResult } from '@/lib/api'
@@ -11,6 +11,7 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/motion/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import CardGridSkeleton from '@/components/skeletons/CardGridSkeleton'
 
@@ -315,7 +316,7 @@ function OcrServices() {
           {configs.map((config) => (
             <div
               key={config.id}
-              className="group relative rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
+              className="group relative rounded-2xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
             >
               {/* 默认/Fallback 标记 */}
               {config.is_default && (
@@ -342,8 +343,7 @@ function OcrServices() {
                     {metaByType.get(config.provider_type)?.label ?? config.provider_type}
                   </Badge>
                 ) : (
-                  <Badge variant="outline" className="text-xs bg-red-50 text-red-700 border-red-200 shrink-0 gap-1">
-                    <AlertTriangle className="h-3 w-3" />
+                  <Badge variant="outline" className="text-xs bg-red-50 text-red-700 border-red-200 shrink-0 gap-1" icon={<AlertTriangle className="h-3 w-3" />} showIcon>
                     类型已失效
                   </Badge>
                 )}
@@ -352,8 +352,12 @@ function OcrServices() {
               {/* 能力标签 */}
               {config.provider_type_valid && metaByType.get(config.provider_type) && (
                 <div className="flex items-center gap-1.5 mb-3 flex-wrap">
-                  <Badge variant="outline" className="text-xs gap-1 text-muted-foreground">
-                    {metaByType.get(config.provider_type)!.accepts_pdf ? <FileText className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
+                  <Badge
+                    variant="outline"
+                    className="text-xs gap-1 text-muted-foreground"
+                    icon={metaByType.get(config.provider_type)!.accepts_pdf ? <FileText className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
+                    showIcon
+                  >
                     {metaByType.get(config.provider_type)!.accepts_pdf ? '直接支持 PDF' : '仅图片（PDF 按页渲染）'}
                   </Badge>
                   {metaByType.get(config.provider_type)!.outputs_markdown && (
@@ -501,26 +505,18 @@ function OcrServices() {
                 </p>
               )}
             </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="ocr_is_default"
-                checked={form.is_default}
-                onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
-                className="rounded border-border"
-              />
-              <Label htmlFor="ocr_is_default" className="text-sm font-normal cursor-pointer">设为默认服务</Label>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="ocr_is_fallback"
-                checked={form.is_fallback}
-                onChange={(e) => setForm({ ...form, is_fallback: e.target.checked })}
-                className="rounded border-border"
-              />
-              <Label htmlFor="ocr_is_fallback" className="text-sm font-normal cursor-pointer">设为备用服务</Label>
-            </div>
+            <Checkbox
+              id="ocr_is_default"
+              checked={form.is_default}
+              onCheckedChange={(checked) => setForm({ ...form, is_default: checked })}
+              label="设为默认服务"
+            />
+            <Checkbox
+              id="ocr_is_fallback"
+              checked={form.is_fallback}
+              onCheckedChange={(checked) => setForm({ ...form, is_fallback: checked })}
+              label="设为备用服务"
+            />
 
             {/* 对话框内测试结果（真实链路：上传样张 → 识别 → 契约校验） */}
             {dialogTestResult && <OcrTestResultPanel result={dialogTestResult} />}

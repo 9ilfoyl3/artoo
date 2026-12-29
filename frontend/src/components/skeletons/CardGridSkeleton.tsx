@@ -15,7 +15,7 @@ function CardGridSkeleton({ count = 6 }: CardGridSkeletonProps) {
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
-          className="rounded-xl border border-border bg-card p-5"
+          className="rounded-2xl border border-border bg-card p-5"
         >
           {/* 图标 */}
           <Skeleton className="w-10 h-10 rounded-lg mb-3" />

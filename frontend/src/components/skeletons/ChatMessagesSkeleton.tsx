@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton"
  */
 function ChatMessagesSkeleton() {
   return (
-    <div className="max-w-3xl mx-auto py-6 px-4 space-y-8 animate-in fade-in-0 duration-300">
+    <div className="py-6 space-y-8 animate-in fade-in-0 duration-300">
       {/* 用户提问气泡（右对齐） */}
       <div className="flex justify-end">
         <Skeleton className="h-12 w-2/5 rounded-2xl rounded-br-md" />

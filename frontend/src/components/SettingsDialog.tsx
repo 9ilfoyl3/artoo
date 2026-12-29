@@ -19,7 +19,7 @@ import {
   Sparkles,
   HardDrive,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { systemApi, type PlatformConfig } from '@/lib/api'
 import { useTheme, type Theme } from '@/lib/theme-context'
 import { useConfirm } from '@/lib/confirm-context'
@@ -389,7 +389,7 @@ function AppearanceSection() {
               key={opt.value}
               onClick={() => setTheme(opt.value)}
               className={cn(
-                'group relative rounded-xl border p-3 text-left transition-colors cursor-pointer',
+                'group relative rounded-lg border p-3 text-left transition-colors cursor-pointer',
                 selected
                   ? 'border-primary ring-1 ring-inset ring-primary'
                   : 'border-border hover:border-primary/40'

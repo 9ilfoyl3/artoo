@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { useAuth } from '@/lib/auth-context'
 import { authApi } from '@/lib/api'
 import { validatePassword } from '@/lib/validation'

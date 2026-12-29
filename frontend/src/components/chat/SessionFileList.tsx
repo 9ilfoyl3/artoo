@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { X, FileText, AlertTriangle, CheckCircle2, Clock, Image as ImageIcon } from 'lucide-react'
+import { X, AlertTriangle, CheckCircle2, Clock } from 'lucide-react'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/components/ui/tooltip'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import type { SessionFileResponse } from '@/lib/api'
+import { FileTypeIcon } from '@/lib/fileTypeIcon'
 import { useArtifactStore, isPreviewable } from '@/stores/artifactStore'
 
 /** 同步上传中的本地占位条目（POST 在飞、尚无服务端 ID）。 */
@@ -193,7 +194,7 @@ function SessionFileList({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="flex items-center gap-1.5 flex-wrap px-2.5 pt-2.5">
+      <div className="flex items-center gap-1.5 flex-wrap">
         {chips.map((c) => {
           const isImg = isImageFilename(c.filename)
           const previewUrl = isImg ? imagePreviewUrls[c.filename] : undefined
@@ -223,10 +224,8 @@ function SessionFileList({
               <Spinner size="sm" />
             ) : c.status === 'failed' ? (
               <AlertTriangle className="h-3.5 w-3.5 text-destructive" />
-            ) : isImg ? (
-              <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
             ) : (
-              <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+              <FileTypeIcon fileName={c.filename} className="h-3.5 w-3.5" />
             )
 
           return (
@@ -234,7 +233,7 @@ function SessionFileList({
               <TooltipTrigger asChild>
                 <div
                   className={cn(
-                    'group inline-flex items-center gap-1.5 h-8 pl-1.5 pr-2 rounded-xl border text-xs transition-colors max-w-[15em]',
+                    'group inline-flex items-center gap-1.5 h-8 pl-1.5 pr-2 rounded-lg border text-xs transition-colors max-w-[15em]',
                     STATUS_CHIP_CLASS[c.status],
                     c.onPreview && 'cursor-pointer'
                   )}

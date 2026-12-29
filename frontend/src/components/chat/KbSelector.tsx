@@ -1,4 +1,6 @@
 import { Database, ChevronDown } from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
+import { useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -8,6 +10,8 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 import { useAuth } from '@/lib/auth-context'
+import { SPRING_SWAP } from '@/lib/ease'
+import { cn } from '@/lib/utils'
 
 interface KnowledgeBaseItem {
   id: string
@@ -46,6 +50,8 @@ const GROUP_ORDER: KbGroupKey[] = ['mine', 'org', 'shared']
  */
 function KbSelector({ knowledgeBases, selectedKbIds, onToggle }: KbSelectorProps) {
   const { isOwner } = useAuth()
+  const reduce = useReducedMotion() ?? false
+  const [open, setOpen] = useState(false)
   const count = selectedKbIds.length
 
   // 单个库归类：自己创建归「个人」；否则按可见性区分组织公共 / 共享给我。
@@ -62,18 +68,37 @@ function KbSelector({ knowledgeBases, selectedKbIds, onToggle }: KbSelectorProps
   })).filter((g) => g.items.length > 0)
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button className="h-7 flex items-center gap-1.5 border-none bg-muted/50 hover:bg-muted rounded-lg px-2.5 text-xs text-muted-foreground cursor-pointer transition-colors whitespace-nowrap outline-none focus:outline-none focus-visible:outline-none focus:ring-0">
-          <Database className="h-3 w-3 shrink-0" />
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger>
+        <button
+          type="button"
+          aria-label={count > 0 ? `知识库（已选 ${count} 个）` : '选择知识库'}
+          className={cn(
+            'inline-flex h-8 min-w-0 max-w-52 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-sm text-muted-foreground outline-none transition-colors',
+            'hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+            'data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground',
+          )}
+        >
+          <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
+            <Database className="size-3.5" />
+          </span>
+          <span className="min-w-0 truncate">
+            {count > 0 ? `${count} 个知识库` : '知识库'}
+          </span>
           {count > 0 ? (
-            <span className="h-4 min-w-4 px-1 flex items-center justify-center rounded-full bg-muted-foreground/20 text-foreground text-[10px] leading-none">
+            <span className="ml-auto flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] px-1 text-[10px] font-medium leading-none text-foreground tabular-nums">
               {count}
             </span>
-          ) : (
-            <span>知识库</span>
-          )}
-          <ChevronDown className="h-3 w-3" />
+          ) : null}
+          <motion.span
+            aria-hidden="true"
+            animate={{ rotate: open ? 180 : 0 }}
+            transition={reduce ? { duration: 0 } : SPRING_SWAP}
+            className="flex size-4 shrink-0 items-center justify-center"
+            data-chevron
+          >
+            <ChevronDown className="size-4" />
+          </motion.span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="start" className="max-h-96 overflow-y-auto">
@@ -91,7 +116,7 @@ function KbSelector({ knowledgeBases, selectedKbIds, onToggle }: KbSelectorProps
                   key={kb.id}
                   checked={selectedKbIds.includes(kb.id)}
                   onCheckedChange={() => onToggle(kb.id)}
-                  onSelect={(e) => e.preventDefault()}
+                  closeOnSelect={false}
                 >
                   {kb.name}
                 </DropdownMenuCheckboxItem>

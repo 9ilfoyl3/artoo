@@ -1,37 +1,74 @@
-import { useState, useEffect, useRef } from 'react'
-import type { ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Bot, FileText, Loader2, CheckCircle2, XCircle, Lightbulb, Monitor, AlertTriangle, Image as ImageIcon, BookOpen, Copy, Check, ThumbsUp, ThumbsDown, RotateCcw, RefreshCw } from 'lucide-react'
-import { Streamdown } from 'streamdown'
-import { cjk } from '@streamdown/cjk'
-import { copyToClipboard } from '@/lib/clipboard'
+import { AlertTriangle, FileText, RefreshCw } from 'lucide-react'
+import { AgentActivity, type AgentActivityItem } from '@/components/agents/agent-activity'
+import type { CitationItem } from '@/components/agents/citations'
+import { AgentProgress } from '@/components/agents/loading-states/agent-progress'
+import { AssistantResponse } from '@/components/chat/AssistantResponse'
+import { ArtifactCard, artifactCardModelFromSegments } from '@/components/chat/ArtifactCard'
 import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/components/ui/tooltip'
 import { isImageFilename } from '@/components/chat/SessionFileList'
-import { StructuredResultCard } from '@/components/chat/StructuredResultCard'
 import { summarizeStructuredResult } from '@/components/chat/structuredResultRegistry'
-import type { MessageAttachment, SessionFileResponse } from '@/lib/api'
+import type { MessageAttachment } from '@/lib/api'
+import { FileTypeIcon } from '@/lib/fileTypeIcon'
 import type { StructuredToolContent } from '@/lib/structuredResult'
-import { useArtifactStore, isPreviewable, type ArtifactTarget } from '@/stores/artifactStore'
+import { isPreviewable, useArtifactStore } from '@/stores/artifactStore'
 
-// 从文件名提取小写扩展名（无点），用于判断是否可预览
-function extOf(name: string): string {
-  return name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+const ACTIVITY_LABELS = {
+  workingTrace: '正在执行…',
+  toolCallsOne: '{count} 次工具调用',
+  toolCallsOther: '{count} 次工具调用',
+  messagesOne: '{count} 条消息',
+  messagesOther: '{count} 条消息',
+  traceSummary: '{toolCalls}，{messages}',
+  read: '读取',
+  edit: '编辑',
+  write: '写入',
+  run: '运行',
 }
 
-// 会话文件扩展名：优先 file_type，回退文件名后缀
-function sessionFileExt(f: SessionFileResponse): string {
-  return (f.file_type || extOf(f.filename)).toLowerCase()
+function buildLegacyActivityItems(msg: Message): AgentActivityItem[] {
+  const items: AgentActivityItem[] = []
+  msg.thoughts?.forEach((thought, index) => {
+    if (!thought.trim()) return
+    items.push({
+      id: `legacy-thought-${index}`,
+      type: 'trace',
+      kind: 'thinking',
+      label: 'Reasoning',
+      detail: firstLine(thought),
+      children: (
+        <div className="whitespace-pre-wrap text-muted-foreground">{thought}</div>
+      ),
+    })
+  })
+  msg.toolCalls?.forEach((toolCall, index) => {
+    items.push({
+      id: `legacy-tool-${toolCall.tool_call_id || index}`,
+      type: 'trace',
+      kind: TOOL_TRACE_KIND[toolCall.tool_name] ?? 'run',
+      label: TOOL_LABELS[toolCall.tool_name] || toolCall.tool_name || '工具调用',
+      detail:
+        toolCall.duration_ms !== undefined
+          ? formatDuration(toolCall.duration_ms)
+          : undefined,
+    })
+  })
+  msg.agentSteps?.forEach((step, index) => {
+    const isToolStep = step.step in TOOL_TRACE_KIND
+    const label = TOOL_LABELS[step.step] || step.step || '执行步骤'
+    items.push({
+      id: `legacy-step-${index}`,
+      type: 'trace',
+      kind: isToolStep ? (TOOL_TRACE_KIND[step.step] ?? 'run') : 'thinking',
+      label: isToolStep ? label : 'Reasoning',
+      detail: firstLine(step.detail),
+      children: (
+        <div className="whitespace-pre-wrap text-muted-foreground">{step.detail}</div>
+      ),
+    })
+  })
+  return items
 }
-
-// 流式渲染动画配置：模糊渐入、按字符、放慢节奏
-const STREAM_ANIMATION = {
-  animation: 'blurIn',
-  sep: 'word',
-  duration: 300,
-  stagger: 20,
-  easing: 'ease-out',
-} as const
 
 // 工具读到的文件（检索/附件类工具带出）：用于在步骤行内联展示可点击预览。
 export interface ToolFile {
@@ -68,6 +105,8 @@ export interface ContentSegment {
   files?: ToolFile[]
   // MCP structuredContent 经后端通用校验后的宿主渲染数据；原始工具文本不在此通道。
   structuredContent?: StructuredToolContent
+  // 工具输出（成功时的 stdout/结果文本，失败时为错误信息）；仅用于 Trace 展开后的展示。
+  output?: string
   // 长工具调用的有界进度；仅用于运行中展示，不包含工具正文。
   progress?: ToolProgress
   // Provider 自动重试事件；前端只展示状态，不参与答案拼接。
@@ -147,8 +186,6 @@ interface MessageBubbleProps {
   imagePreviewUrls?: Record<string, string>
   /** 当前会话 ID（用于附件在 Artifact 面板按会话拉取原件预览） */
   sessionId?: string | null
-  /** 本会话已上传文件列表（用于 read_attachment 步骤按文件名解析原件、点击预览） */
-  sessionFiles?: SessionFileResponse[]
   /** 设置/取消反馈（点赞/踩）。仅 assistant 且已落库（有 id）时可用。 */
   onFeedback?: (message: Message, feedback: 'like' | 'dislike' | null) => void
   /** 重试本轮对话。仅最新一条 assistant 消息可用。 */
@@ -162,11 +199,8 @@ function MessageBubble({
   index: idx,
   isStreaming,
   isLast,
-  expandedRefs,
-  onToggleRef,
   imagePreviewUrls = {},
   sessionId = null,
-  sessionFiles = [],
   onFeedback,
   onRetry,
   isLastAssistant = false,
@@ -178,7 +212,7 @@ function MessageBubble({
           <MessageAttachments attachments={msg.attachments} imagePreviewUrls={imagePreviewUrls} sessionId={sessionId} />
         )}
         <div className="max-w-[75%]">
-          <div className="rounded-2xl rounded-br-md bg-primary text-primary-foreground px-4 py-3 text-sm leading-relaxed shadow-sm">
+          <div className="rounded-2xl rounded-br-md bg-accent text-foreground px-4 py-3 text-sm leading-relaxed">
             <p className="whitespace-pre-wrap">{msg.content}</p>
           </div>
         </div>
@@ -186,67 +220,104 @@ function MessageBubble({
     )
   }
 
+  const responseStatus = msg.isError
+    ? 'error'
+    : isStreaming && isLast
+      ? 'streaming'
+      : 'complete'
+  const references = msg.references ?? []
+  const sourcePrefix = `message-${idx}-source`
+  const sources: CitationItem[] = references.map((ref, refIndex) => ({
+    id: `ref-${refIndex + 1}`,
+    title: ref.filename || `来源 ${refIndex + 1}`,
+    domain: `${ref.source_type === 'session' ? '会话文件' : '知识库'} · 相关度 ${(ref.score ?? 0).toFixed(2)}`,
+    icon: <FileText className="size-3.5" />,
+  }))
+  // 当消息带有 segments 时，正文按 segment 顺序在 AgentStreamContent 内交错渲染，
+  // 不再单独拼成末尾的 AssistantResponse。
+  // 空 segments 也可能处于流式「正在思考」阶段，因此只要字段存在就走段渲染路径。
+  const hasSegments = Boolean(msg.segments)
+  const content = hasSegments
+    ? ''
+    : msg.content
+  const showActions = !(isStreaming && isLast)
+  // segments 模式下正文已经在 AgentStreamContent 内按序交错渲染。
+  const hasBody = !hasSegments && Boolean(content || msg.isError)
+  const canFeedback = showActions && !msg.isError && Boolean(msg.id) && Boolean(onFeedback)
+  const liveProgress = isStreaming && isLast
+    ? [...(msg.segments ?? [])]
+        .reverse()
+        .find((segment) => segment.type === 'tool_call' && segment.progress)
+        ?.progress
+    : undefined
+  const legacyActivityItems = buildLegacyActivityItems(msg)
+
   return (
     <div className="group animate-in fade-in-0 slide-in-from-bottom-2 duration-300">
       <div className="flex-1 min-w-0 space-y-2">
+        {/* 流式处理中：进度状态固定在助手消息最上方，发送后立即出现，
+            直到本轮结束（含工具执行阶段）持续可见。 */}
+        {isStreaming && isLast && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2">
+            <AgentProgress
+              label={liveProgress ? '正在执行' : '正在思考'}
+              running
+              labels={{ inProgress: '{label}' }}
+            />
+            {liveProgress && (
+              <span className="max-w-64 truncate font-mono text-xs text-muted-foreground/75">
+                {formatToolProgress(liveProgress)}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* 新格式：交错流式段落渲染 */}
-        {msg.segments && msg.segments.length > 0 ? (
-          <AgentStreamContent
-            segments={msg.segments}
+        {hasSegments ? (
+        <AgentStreamContent
+            segments={msg.segments!}
             isStreaming={isStreaming}
             isLast={isLast}
-            sessionId={sessionId}
-            sessionFiles={sessionFiles}
+            sources={sources}
+            sourcePrefix={sourcePrefix}
+            responseStatus={responseStatus}
+            showFeedback={canFeedback}
+            feedback={
+              msg.feedback === 'like' ? 'up' : msg.feedback === 'dislike' ? 'down' : null
+            }
+            onFeedbackChange={(next) =>
+              onFeedback?.(msg, next === 'up' ? 'like' : next === 'down' ? 'dislike' : null)
+            }
+            onRetry={isLastAssistant && showActions ? onRetry : undefined}
           />
-        ) : (
-          <>
-            {/* 旧格式兼容：思考过程折叠面板 */}
-            {msg.thoughts && msg.thoughts.length > 0 && (
-              <ThinkingPanel thoughts={msg.thoughts} />
-            )}
+        ) : legacyActivityItems.length > 0 ? (
+          <div className="pt-2 pb-0">
+            <AgentActivity
+              items={legacyActivityItems}
+              contentType="trace"
+              status={isStreaming && isLast ? 'working' : 'complete'}
+              duration={0}
+              collapseOnComplete
+              maxHeight={320}
+              labels={ACTIVITY_LABELS}
+            />
+          </div>
+        ) : null}
 
-            {/* 旧格式兼容：工具调用状态 */}
-            {msg.toolCalls && msg.toolCalls.length > 0 && (
-              <ToolCallsBlock toolCalls={msg.toolCalls} />
-            )}
-
-            {/* 旧格式兼容：Agent 思考过程 */}
-            {msg.agentSteps && msg.agentSteps.length > 0 && (
-              <AgentStepsBlock
-                steps={msg.agentSteps}
-                hasContent={!!msg.content}
-                index={idx}
-                expandedRefs={expandedRefs}
-                onToggleRef={onToggleRef}
-              />
-            )}
-
-            {/* 回答内容（非 segments 模式） */}
-            {msg.content ? (
-              <div className="px-4 py-3 text-sm leading-relaxed">
-                <div className="prose prose-sm max-w-none dark:prose-invert [&>p]:mb-2 [&>p:last-child]:mb-0">
-                  <Streamdown
-                    mode={isStreaming && isLast ? 'streaming' : 'static'}
-                    plugins={{ cjk: cjk }}
-                    isAnimating={isStreaming && isLast}
-                    animated={STREAM_ANIMATION}
-                  >
-                    {msg.content}
-                  </Streamdown>
-                </div>
-              </div>
-            ) : (
-              isStreaming && isLast && (
-                <div className="px-4 py-3">
-                  <div className="flex items-center gap-2 py-1">
-                    <span className="w-2 h-2 rounded-full bg-primary/70 animate-[bounce_1.4s_ease-in-out_infinite]" />
-                    <span className="w-2 h-2 rounded-full bg-primary/70 animate-[bounce_1.4s_ease-in-out_0.2s_infinite]" />
-                    <span className="w-2 h-2 rounded-full bg-primary/70 animate-[bounce_1.4s_ease-in-out_0.4s_infinite]" />
-                  </div>
-                </div>
-              )
-            )}
-          </>
+        {hasBody && (
+          <AssistantResponse
+            content={content}
+            status={responseStatus}
+            streaming={responseStatus === 'streaming'}
+            sources={sources}
+            sourcePrefix={sourcePrefix}
+            showFeedback={canFeedback}
+            feedback={msg.feedback === 'like' ? 'up' : msg.feedback === 'dislike' ? 'down' : null}
+            onFeedbackChange={(next) =>
+              onFeedback?.(msg, next === 'up' ? 'like' : next === 'down' ? 'dislike' : null)
+            }
+            onRetry={isLastAssistant && showActions ? onRetry : undefined}
+          />
         )}
 
         {/* 检索降级提示（session-file-upload Req 2.x）：区分会话文件源 / 知识库源失败。
@@ -274,226 +345,241 @@ function MessageBubble({
           </div>
         )}
 
-        {/* 动作栏：复制 / 赞 / 踩 / 重试。流式进行中不显示；错误消息仅显示重试。 */}
-        {!(isStreaming && isLast) && (msg.content || msg.isError) && (
-          <MessageActions
-            message={msg}
-            isLastAssistant={isLastAssistant}
-            onFeedback={onFeedback}
-            onRetry={onRetry}
-          />
-        )}
       </div>
     </div>
   )
 }
 
-// 消息动作栏：复制 / 点赞 / 踩 / 重试。
-// - 复制：始终可用；
-// - 点赞/踩：仅 assistant 且已落库（有 id）且非错误消息时可用，互斥可取消；
-// - 重试：仅最新一条 assistant 消息显示；错误消息仅显示重试。
-function MessageActions({
-  message,
-  isLastAssistant,
-  onFeedback,
-  onRetry,
-}: {
-  message: Message
-  isLastAssistant: boolean
-  onFeedback?: (message: Message, feedback: 'like' | 'dislike' | null) => void
-  onRetry?: () => void
-}) {
-  const [copied, setCopied] = useState(false)
-  // 触发图标弹跳动画的计数键：变化即重播动画（复制成功 / 点赞 / 点踩 各自独立）
-  const [popKey, setPopKey] = useState({ copy: 0, like: 0, dislike: 0 })
-  const isError = !!message.isError
-  const canFeedback = !isError && !!message.id && !!onFeedback
-  const showRetry = isLastAssistant && !!onRetry
+// Agent 活动流：按 SSE 到达顺序把连续的活动（reasoning/tool_call）聚合为一个
+// AgentActivity 块，遇到正文（text）即关闭活动块并渲染正文，形成
+// 正文 → 活动 → 正文 → 活动 的交错结构（与图一/SSE 顺序一致）。
+type ActivityGroup = {
+  type: 'activity'
+  id: string
+  segments: ContentSegment[]
+  segIndices: number[]
+}
+type TextGroup = {
+  type: 'text'
+  id: string
+  content: string
+  segIndices: number[]
+}
+type NoticeGroup = {
+  type: 'notice'
+  id: string
+  seg: ContentSegment
+  segIndex: number
+}
+type StreamGroup = ActivityGroup | TextGroup | NoticeGroup
 
-  async function handleCopy() {
-    const ok = await copyToClipboard(message.content)
-    if (ok) {
-      setCopied(true)
-      setPopKey((p) => ({ ...p, copy: p.copy + 1 }))
-      setTimeout(() => setCopied(false), 1500)
-    }
-  }
-
-  function toggleFeedback(next: 'like' | 'dislike') {
-    if (!canFeedback) return
-    // 仅在「激活」（非取消）时弹跳，取消则不弹
-    if (message.feedback !== next) {
-      setPopKey((p) => ({ ...p, [next]: p[next] + 1 }))
-    }
-    onFeedback?.(message, message.feedback === next ? null : next)
-  }
-
-  return (
-    <div className="flex items-center gap-1 px-1 pt-0.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
-      {/* 错误消息不展示复制/反馈，仅重试 */}
-      {!isError && (
-        <>
-          <ActionButton label={copied ? '已复制' : '复制'} onClick={handleCopy}>
-            {copied ? (
-              <Check key={`copy-${popKey.copy}`} className="h-3.5 w-3.5 text-green-500 animate-icon-pop" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-          </ActionButton>
-          {canFeedback && (
-            <>
-              <ActionButton
-                label="赞"
-                active={message.feedback === 'like'}
-                onClick={() => toggleFeedback('like')}
-              >
-                <ThumbsUp
-                  key={`like-${popKey.like}`}
-                  className={`h-3.5 w-3.5 ${message.feedback === 'like' ? 'text-primary fill-primary/20 animate-icon-pop' : ''}`}
-                />
-              </ActionButton>
-              <ActionButton
-                label="踩"
-                active={message.feedback === 'dislike'}
-                onClick={() => toggleFeedback('dislike')}
-              >
-                <ThumbsDown
-                  key={`dislike-${popKey.dislike}`}
-                  className={`h-3.5 w-3.5 ${message.feedback === 'dislike' ? 'text-destructive fill-destructive/20 animate-icon-pop' : ''}`}
-                />
-              </ActionButton>
-            </>
-          )}
-        </>
-      )}
-      {showRetry && (
-        <ActionButton label="重试" onClick={onRetry}>
-          <RotateCcw className="h-3.5 w-3.5 transition-transform duration-300 group-active/btn:-rotate-180" />
-        </ActionButton>
-      )}
-    </div>
-  )
+// 发布产物的工具调用：从 Agent Trace 组中剔除，最后统一聚合为产物卡片。
+function isArtifactToolCall(seg: ContentSegment): boolean {
+  if (seg.type !== 'tool_call') return false
+  return seg.toolName === 'present_files' || seg.structuredContent?.kind === 'artifact_published'
 }
 
-// 动作栏单个图标按钮（带 tooltip + 选中态高亮 + 按下回弹）
-function ActionButton({
-  label,
-  active,
-  onClick,
-  children,
-}: {
-  label: string
-  active?: boolean
-  onClick?: () => void
-  children: ReactNode
-}) {
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            onClick={onClick}
-            className={`group/btn p-1.5 rounded-md transition-all duration-150 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 active:scale-90 ${active ? 'text-foreground' : ''}`}
-          >
-            {children}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
+function buildStreamGroups(segments: ContentSegment[]): StreamGroup[] {
+  const groups: StreamGroup[] = []
+  let pending: ActivityGroup | null = null
+
+  const flushActivity = () => {
+    if (pending && pending.segments.length > 0) groups.push(pending)
+    pending = null
+  }
+
+  segments.forEach((seg, index) => {
+    // 产物调用不进入 Trace，也不打断前后活动的合并，稍后统一渲染在消息末尾。
+    if (isArtifactToolCall(seg)) return
+    if (seg.type === 'reasoning' || seg.type === 'tool_call') {
+      // 丢掉空 reasoning（避免占位）
+      if (seg.type === 'reasoning' && seg.content.trim() === '') return
+      if (!pending) {
+        pending = { type: 'activity', id: `activity-${index}`, segments: [], segIndices: [] }
+      }
+      pending.segments.push(seg)
+      pending.segIndices.push(index)
+      return
+    }
+    // 纯空白的正文段（如模型在工具调用之间输出的 "\n\n"）不构成
+    // 一个正文块，也不应打断正在进行的活动块，直接忽略。
+    if (seg.type === 'text' && seg.content.trim() === '') return
+    flushActivity()
+    if (seg.type === 'text') {
+      const last = groups[groups.length - 1]
+      if (last && last.type === 'text') {
+        last.content += seg.content
+        last.segIndices.push(index)
+      } else {
+        groups.push({ type: 'text', id: `text-${index}`, content: seg.content, segIndices: [index] })
+      }
+      return
+    }
+    if (seg.type === 'retry' || seg.type === 'error') {
+      groups.push({ type: 'notice', id: `${seg.type}-${index}`, seg, segIndex: index })
+    }
+  })
+  flushActivity()
+  return groups
 }
 
-// Agent 活动流：reasoning / tool_call / text 按真实到达顺序在同一个对话块内渲染。
+function segmentToActivityItem(
+  seg: ContentSegment,
+  index: number,
+): AgentActivityItem | null {
+  if (seg.type === 'reasoning') {
+    return {
+      id: `reasoning-${index}`,
+      type: 'trace',
+      kind: 'thinking',
+      label: 'Reasoning',
+      detail: firstLine(seg.content),
+      children: (
+        <div className="whitespace-pre-wrap text-muted-foreground">{seg.content}</div>
+      ),
+    }
+  }
+  if (seg.type === 'tool_call') {
+    const finished = toolFinished(seg)
+    const knownLabel = seg.toolName
+      ? (finished ? TOOL_LABELS[seg.toolName] : TOOL_LABELS_RUNNING[seg.toolName])
+      : undefined
+    const fallbackToolName = seg.toolName || seg.content || '工具调用'
+    // 已知工具用映射后的「已xxx」；未知工具保留原名，不臆造过去式。
+    const toolLabel = knownLabel || fallbackToolName
+    const argSummary = toolArgSummary(seg.toolName, seg.toolArgs)
+    const progressSummary = seg.progress ? formatToolProgress(seg.progress) : null
+    const commandSummary =
+      seg.toolName === 'bash' && typeof seg.toolArgs?.command === 'string'
+        ? seg.toolArgs.command.trim().split('\n', 1)[0]
+        : null
+    const fileSummary =
+      seg.toolName === 'list_documents' && (seg.files?.length ?? 0) > 0
+        ? `${seg.files!.length} 个文件`
+        : null
+    const detail =
+      argSummary || commandSummary || fileSummary || progressSummary || structuredDetail(seg)
+    const status =
+      seg.success === true
+        ? ('complete' as const)
+        : seg.success === false
+          ? ('failed' as const)
+          : ('running' as const)
+    const hasDetail =
+      seg.toolArgs !== undefined ||
+      seg.output !== undefined ||
+      (seg.files?.length ?? 0) > 0 ||
+      seg.structuredContent !== undefined ||
+      seg.progress !== undefined ||
+      seg.durationMs !== undefined ||
+      seg.success !== undefined
+    return {
+      id: `tool-${seg.toolCallId || index}`,
+      type: 'trace',
+      kind: TOOL_TRACE_KIND[seg.toolName ?? ''] ?? 'run',
+      label: toolLabel,
+      detail,
+      status,
+      children: hasDetail ? <TraceToolDetail seg={seg} /> : undefined,
+    }
+  }
+  return null
+}
+
 function AgentStreamContent({
   segments,
   isStreaming,
   isLast,
-  sessionId,
-  sessionFiles,
+  sources,
+  sourcePrefix,
+  responseStatus,
+  showFeedback,
+  feedback,
+  onFeedbackChange,
+  onRetry,
 }: {
   segments: ContentSegment[]
   isStreaming: boolean
   isLast: boolean
-  sessionId?: string | null
-  sessionFiles?: SessionFileResponse[]
+  sources: CitationItem[]
+  sourcePrefix: string
+  responseStatus: 'streaming' | 'complete' | 'error'
+  showFeedback: boolean
+  feedback: 'up' | 'down' | null
+  onFeedbackChange: (next: 'up' | 'down' | null) => void
+  onRetry?: () => void
 }) {
-  const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set())
-  const visibleSegments = segments.filter(
-    (seg) => seg.type !== 'reasoning' || seg.content.trim() !== ''
+  const groups = buildStreamGroups(segments)
+  const artifactModel = artifactCardModelFromSegments(
+    segments.filter(isArtifactToolCall),
   )
-  const activeIndex = isStreaming && isLast && visibleSegments[visibleSegments.length - 1]?.type !== 'text'
-    ? visibleSegments.length - 1
-    : -1
+  if (groups.length === 0 && !artifactModel && !(isStreaming && isLast)) return null
 
-  function toggleRow(index: number) {
-    setExpandedRows((prev) => {
-      const next = new Set(prev)
-      if (next.has(index)) next.delete(index)
-      else next.add(index)
-      return next
-    })
+  // 最后一个正文/通知块承载操作栏与来源（与原先 AssistantResponse 的行为一致）。
+  let lastBodyGroupId: string | null = null
+  for (let i = groups.length - 1; i >= 0; i--) {
+    if (groups[i].type === 'text') {
+      lastBodyGroupId = groups[i].id
+      break
+    }
   }
+  const activityStatus = isStreaming && isLast ? 'working' : 'complete'
 
   return (
-    <div className="px-4 py-3">
-      {visibleSegments.length === 0 && isStreaming && isLast ? (
-        <div className="flex items-center gap-2 py-1">
-          <span className="w-2 h-2 rounded-full bg-primary/70 animate-[bounce_1.4s_ease-in-out_infinite]" />
-          <span className="w-2 h-2 rounded-full bg-primary/70 animate-[bounce_1.4s_ease-in-out_0.2s_infinite]" />
-          <span className="w-2 h-2 rounded-full bg-primary/70 animate-[bounce_1.4s_ease-in-out_0.4s_infinite]" />
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {visibleSegments.map((seg, index) => {
-            const active = index === activeIndex
-            if (seg.type === 'text') {
-              const live = isStreaming && isLast && index === visibleSegments.length - 1
-              return (
-                <div key={`text-${index}`} className="text-sm leading-relaxed">
-                  <div className="prose prose-sm max-w-none dark:prose-invert [&>p]:mb-2 [&>p:last-child]:mb-0">
-                    <Streamdown
-                      mode={live ? 'streaming' : 'static'}
-                      plugins={{ cjk }}
-                      isAnimating={live}
-                      animated={STREAM_ANIMATION}
-                    >
-                      {seg.content}
-                    </Streamdown>
-                  </div>
-                </div>
-              )
-            }
-
-            if (seg.type === 'retry') {
-              return (
-                <RetryNotice
-                  key={`retry-${index}`}
-                  seg={seg}
-                  live={isStreaming && isLast && index === visibleSegments.length - 1}
-                />
-              )
-            }
-
-            if (seg.type === 'error') {
-              return <ErrorNotice key={`error-${index}`} seg={seg} />
-            }
-
-            return (
-              <StepRow
-                key={`${seg.type}-${index}`}
-                seg={seg}
-                expanded={expandedRows.has(index) || active}
-                onToggle={() => toggleRow(index)}
-                animating={active && seg.type === 'reasoning'}
-                isActive={active}
-                sessionId={sessionId}
-                sessionFiles={sessionFiles}
+    <div className="space-y-2">
+      {groups.map((group) => {
+        if (group.type === 'activity') {
+          const items = group.segments
+            .map((seg, i) => segmentToActivityItem(seg, group.segIndices[i]))
+            .filter((item): item is AgentActivityItem => item !== null)
+          if (items.length === 0) return null
+          const isLastActivity = group === groups[groups.length - 1]
+          return (
+            <div key={group.id} className="pt-2 pb-0">
+              <AgentActivity
+                items={items}
+                contentType="trace"
+                status={isLastActivity ? activityStatus : 'complete'}
+                duration={0}
+                collapseOnComplete
+                maxHeight={320}
+                labels={{ ...ACTIVITY_LABELS }}
               />
-            )
-          })}
-        </div>
-      )}
+            </div>
+          )
+        }
+        if (group.type === 'text') {
+          const isLastBody = group.id === lastBodyGroupId
+          return (
+            <AssistantResponse
+              key={group.id}
+              content={group.content}
+              status={responseStatus}
+              streaming={responseStatus === 'streaming'}
+              sources={isLastBody ? sources : []}
+              sourcePrefix={sourcePrefix}
+              showFeedback={isLastBody && showFeedback}
+              showActions={isLastBody}
+              feedback={isLastBody ? feedback : null}
+              onFeedbackChange={isLastBody ? onFeedbackChange : undefined}
+              onRetry={isLastBody ? onRetry : undefined}
+            />
+          )
+        }
+        return (
+          <div key={group.id} className="pt-1">
+            {group.seg.type === 'retry' ? (
+              <RetryNotice
+                seg={group.seg}
+                live={isStreaming && isLast && group.segIndex === segments.length - 1}
+              />
+            ) : (
+              <ErrorNotice seg={group.seg} />
+            )}
+          </div>
+        )
+      })}
+      {artifactModel ? <ArtifactCard model={artifactModel} /> : null}
     </div>
   )
 }
@@ -551,22 +637,75 @@ function formatDuration(ms: number): string {
 
 function formatToolProgress(progress: ToolProgress): string {
   if (progress.message) return progress.message
+  // bash/沙箱工具不走文档计数，只有 phase=output/start 的流式输出进度。
+  if (progress.phase === 'output' || progress.phase === 'running') {
+    if (progress.chunk) return progress.chunk.trim().split('\n', 1)[0] || ''
+    return progress.phase === 'output' ? '输出中…' : '执行中…'
+  }
+  if (!progress.total) return ''
   if (progress.phase === 'start') return `准备处理 ${progress.total} 个文档`
   const name = progress.filename ? ` · ${progress.filename}` : ''
   return `${progress.completed}/${progress.total} 个文档${name}`
 }
 
-// 工具名 → 中文标签映射（步骤行展示用，与 AgentConfig 的 ALL_TOOLS 保持一致）
+// 工具名 → 已完成态中文标签（「已xxx」），用于 Trace 行展示。
 const TOOL_LABELS: Record<string, string> = {
-  search_knowledge: '知识召回',
-  list_documents: '文档清单',
+  search_knowledge: '已检索',
+  list_documents: '已阅读文档清单',
+  read_document: '已阅读文档',
+  todo_write: '已更新任务清单',
+  web_search: '已搜索网页',
+  read_attachment: '已读取附件',
+  read_skill: '已加载技能',
+  bash: '已运行命令',
+  present_files: '已发布产物',
+  calculate: '已计算',
+  calculator: '已计算',
+  grep_chunks: '已检索切片',
+  list_chunks: '已读取切片',
+  summarize_documents: '已总结文档',
+  summarize_document: '已总结文档',
+}
+
+// 运行中的工具名使用现在进行时，完成后再切到上面的「已xxx」。
+const TOOL_LABELS_RUNNING: Record<string, string> = {
+  search_knowledge: '检索中',
+  list_documents: '读取文档清单',
   read_document: '阅读文档',
-  todo_write: '任务清单',
-  web_search: '网页搜索',
-  read_attachment: '阅读附件',
+  todo_write: '更新任务清单',
+  web_search: '搜索网页',
+  read_attachment: '读取附件',
   read_skill: '加载技能',
   bash: '运行命令',
   present_files: '发布产物',
+  calculate: '计算',
+  calculator: '计算',
+  grep_chunks: '检索切片',
+  list_chunks: '读取切片',
+  summarize_documents: '总结文档',
+  summarize_document: '总结文档',
+}
+
+// 工具调用是否已结束（成功失败均算完成）。
+function toolFinished(seg: ContentSegment): boolean {
+  return seg.success !== undefined
+}
+
+const TOOL_TRACE_KIND: Record<string, string> = {
+  search_knowledge: 'read',
+  list_documents: 'read',
+  read_document: 'read',
+  todo_write: 'write',
+  web_search: 'read',
+  read_attachment: 'read',
+  read_skill: 'read',
+  bash: 'run',
+  present_files: 'write',
+}
+
+function structuredDetail(seg: ContentSegment): string | undefined {
+  if (!seg.structuredContent) return undefined
+  return summarizeStructuredResult(seg.structuredContent)
 }
 
 // 从工具调用参数中提取一段简短描述，用于在步骤标题后展示「调用了什么」的具体信息
@@ -596,657 +735,34 @@ export function ToolCallArguments({ args }: { args?: Record<string, unknown> }) 
   )
 }
 
-// 检索类工具读到的文件：在步骤标题行内联展示（与阅读附件同形式，免展开即可见）。
-// 单行排列，放不下时右侧淡出并显示「共 N 个」总数提示；命中可预览类型的文件名可点击预览。
-function InlineToolFiles({
-  files,
-  fileTarget,
-  onOpen,
-}: {
-  files: ToolFile[]
-  fileTarget: (f: ToolFile) => ArtifactTarget | null
-  onOpen: (t: ArtifactTarget) => void
-}) {
-  const clipRef = useRef<HTMLSpanElement>(null)
-  const [overflow, setOverflow] = useState(false)
-
-  useEffect(() => {
-    const el = clipRef.current
-    if (!el) return
-    const measure = () => setOverflow(el.scrollWidth - el.clientWidth > 1)
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [files])
-
+// 工具输出：与「调用参数」保持同一套等宽代码块排版，便于对照。
+export function ToolCallOutput({ output }: { output?: string }) {
+  if (!output) return null
   return (
-    <span className="flex items-center gap-1.5 min-w-0 flex-1">
-      <span
-        ref={clipRef}
-        className={cn(
-          'flex items-center gap-2 min-w-0 overflow-hidden',
-          overflow && 'mask-[linear-gradient(to_right,black_88%,transparent)]'
-        )}
-      >
-        {files.map((f, i) => {
-          const t = fileTarget(f)
-          return t ? (
-            <span
-              key={`${f.id}-${i}`}
-              role="link"
-              tabIndex={0}
-              onClick={(e) => {
-                e.stopPropagation()
-                onOpen(t)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  onOpen(t)
-                }
-              }}
-              className="shrink-0 max-w-[18em] truncate text-primary underline-offset-2 hover:underline cursor-pointer"
-              title={`点击预览 ${f.filename}`}
-            >
-              {f.filename}
-            </span>
-          ) : (
-            <span key={`${f.id}-${i}`} className="shrink-0 max-w-[18em] truncate text-muted-foreground">
-              {f.filename}
-            </span>
-          )
-        })}
-      </span>
-      {overflow && (
-        <span className="shrink-0 text-muted-foreground/70">共 {files.length} 个</span>
-      )}
-    </span>
+    <div className="space-y-1">
+      <div className="text-[11px] font-medium text-muted-foreground">输出</div>
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border/40 bg-muted/30 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-foreground/80">
+        {output}
+      </pre>
+    </div>
   )
 }
 
-// 单个活动行：reasoning 显示可折叠 Think 内容，tool_call 显示调用与结果状态。
-function StepRow({
+function TraceToolDetail({
   seg,
-  expanded,
-  onToggle,
-  animating,
-  isActive,
-  sessionId,
-  sessionFiles,
 }: {
   seg: ContentSegment
-  expanded: boolean
-  onToggle: () => void
-  animating: boolean
-  isActive: boolean
-  sessionId?: string | null
-  sessionFiles?: SessionFileResponse[]
 }) {
-  const openArtifact = useArtifactStore((s) => s.openArtifact)
-  const isTool = seg.type === 'tool_call'
-  const isSkill = isTool && seg.toolName === 'read_skill'
-  const toolLabel = (seg.toolName && TOOL_LABELS[seg.toolName]) || seg.toolName || seg.content || ''
-  const argSummary = toolArgSummary(seg.toolName, seg.toolArgs)
-  const structuredSummary = seg.structuredContent
-    ? summarizeStructuredResult(seg.structuredContent)
-    : null
-  const progressSummary = seg.progress ? formatToolProgress(seg.progress) : null
-  const headerSummary = seg.success === undefined && progressSummary
-    ? progressSummary
-    : structuredSummary || argSummary
-
-  // read_attachment 步骤：尝试按文件名解析本会话已上传文件，命中可预览类型则可点击预览。
-  const attachmentTarget: ArtifactTarget | null = (() => {
-    if (seg.toolName !== 'read_attachment' || !sessionId || !sessionFiles?.length) return null
-    const wanted = typeof seg.toolArgs?.filename === 'string' ? seg.toolArgs.filename.trim().toLowerCase() : ''
-    const file = wanted
-      ? sessionFiles.find((f) => f.filename.trim().toLowerCase() === wanted)
-      : sessionFiles[0]
-    if (!file) return null
-    const ext = sessionFileExt(file)
-    if (!isPreviewable(ext)) return null
-    return { id: file.id, filename: file.filename, fileType: ext, source: 'session-file', sessionId }
-  })()
-
-  function fileTarget(f: ToolFile): ArtifactTarget | null {
-    const ext = extOf(f.filename)
-    if (!isPreviewable(ext)) return null
-    if (f.source === 'session-file') {
-      return { id: f.id, filename: f.filename, fileType: ext, source: 'session-file', sessionId: sessionId ?? undefined }
-    }
-    return { id: f.id, filename: f.filename, fileType: ext, source: 'document' }
-  }
-  const readFiles = isTool ? seg.files ?? [] : []
-  const summary = seg.type === 'reasoning' ? firstLine(seg.content) : toolLabel
-
   return (
-    <div
-      className={cn(
-        'rounded-lg border overflow-hidden transition-colors',
-        isActive
-          ? 'border-primary/40 bg-primary/[0.03]'
-          : 'border-border/40 bg-background/40'
-      )}
-    >
-      <button
-        onClick={onToggle}
-        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs hover:bg-muted/40 transition-colors cursor-pointer text-left"
-      >
-        {isSkill ? (
-          <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-        ) : isTool ? (
-          <Monitor className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-        ) : (
-          <Lightbulb
-            className={cn(
-              'h-3.5 w-3.5 shrink-0 text-primary/70',
-              animating && 'animate-twinkle'
-            )}
-          />
-        )}
-
-        {isTool ? (
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="shrink-0 text-foreground/80">{toolLabel}</span>
-            {attachmentTarget ? (
-              <span
-                role="link"
-                tabIndex={0}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  openArtifact(attachmentTarget)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    openArtifact(attachmentTarget)
-                  }
-                }}
-                className="min-w-0 truncate text-primary underline-offset-2 hover:underline cursor-pointer"
-                title="点击预览原文"
-              >
-                {attachmentTarget.filename}
-              </span>
-            ) : readFiles.length > 0 ? (
-              <InlineToolFiles files={readFiles} fileTarget={fileTarget} onOpen={openArtifact} />
-            ) : (
-              headerSummary && (
-                <span
-                  className={cn(
-                    'min-w-0 truncate',
-                    structuredSummary ? 'text-muted-foreground/80' : 'font-mono text-primary/80'
-                  )}
-                >
-                  {headerSummary}
-                </span>
-              )
-            )}
-            <ToolResultStatus success={seg.success} durationMs={seg.durationMs} />
-          </span>
-        ) : (
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="shrink-0 text-muted-foreground">Thinking</span>
-            <span className="min-w-0 truncate text-muted-foreground/80">{summary}</span>
-          </span>
-        )}
-
-        <ChevronDown
-          className="h-3.5 w-3.5 ml-auto text-muted-foreground/60 shrink-0 transition-transform duration-200"
-          style={{ transform: expanded ? 'rotate(0deg)' : 'rotate(-90deg)' }}
-        />
-      </button>
-
-      <div
-        className="grid transition-all duration-200 ease-in-out"
-        style={{
-          gridTemplateRows: expanded ? '1fr' : '0fr',
-          opacity: expanded ? 1 : 0,
-        }}
-      >
-        <div className="overflow-hidden">
-          <div className="px-2.5 pb-2.5 pt-1 border-t border-border/30">
-            {isTool ? (
-              <div className="space-y-1.5">
-                <ToolCallArguments args={seg.toolArgs} />
-                <p className="text-xs text-muted-foreground">
-                  {attachmentTarget ? (
-                    <>
-                      已读取附件原文{' '}
-                      <button
-                        onClick={() => openArtifact(attachmentTarget)}
-                        className="font-medium text-primary underline-offset-2 hover:underline cursor-pointer"
-                        title="点击预览原文"
-                      >
-                        {attachmentTarget.filename}
-                      </button>
-                    </>
-                  ) : isSkill ? (
-                    <>
-                      已加载技能 <span className="font-mono">{argSummary || toolLabel}</span>
-                    </>
-                  ) : readFiles.length > 0 ? (
-                    <>读到 {readFiles.length} 个文件：</>
-                  ) : (
-                    <>已调用 <span className="font-mono">{headerSummary || toolLabel}</span></>
-                  )}
-                </p>
-                {seg.structuredContent && (
-                  <StructuredResultCard
-                    content={seg.structuredContent}
-                    toolName={seg.toolName || ''}
-                    success={seg.success}
-                  />
-                )}
-                {seg.progress && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                      <span className="truncate">{formatToolProgress(seg.progress)}</span>
-                      {seg.progress.elapsed_ms !== undefined && (
-                        <span className="shrink-0">{formatDuration(seg.progress.elapsed_ms)}</span>
-                      )}
-                    </div>
-                    <div className="h-1 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-primary/70 transition-[width] duration-300"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            (seg.progress.completed / Math.max(1, seg.progress.total)) * 100
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-                {readFiles.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    {readFiles.map((f, fi) => {
-                      const target = fileTarget(f)
-                      return (
-                        <div key={`${f.id}-${fi}`} className="flex items-center gap-1.5 text-xs">
-                          <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
-                          {target ? (
-                            <button
-                              onClick={() => openArtifact(target)}
-                              className="truncate text-primary underline-offset-2 hover:underline cursor-pointer text-left"
-                              title="点击预览原文"
-                            >
-                              {f.filename}
-                            </button>
-                          ) : (
-                            <span className="truncate text-muted-foreground">{f.filename}</span>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="prose prose-sm max-w-none dark:prose-invert text-xs leading-relaxed **:text-xs [&>p]:mb-1 [&>p:last-child]:mb-0 text-muted-foreground **:text-muted-foreground">
-                <Streamdown
-                  mode={animating ? 'streaming' : 'static'}
-                  plugins={{ cjk }}
-                  isAnimating={animating}
-                  animated={STREAM_ANIMATION}
-                >
-                  {seg.content}
-                </Streamdown>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+    <div className="space-y-2 pt-0.5">
+      <ToolCallArguments args={seg.toolArgs} />
+      <ToolCallOutput output={seg.output} />
     </div>
   )
 }
 
 function firstLine(text: string): string {
   return text.split('\n', 1)[0] || ''
-}
-
-function ToolResultStatus({
-  success,
-  durationMs,
-}: {
-  success?: boolean
-  durationMs?: number
-}) {
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground">
-      {durationMs !== undefined && <span className="text-[10px]">{formatDuration(durationMs)}</span>}
-      {success === undefined ? (
-        <Loader2 className="h-3 w-3 animate-spin text-primary/70" />
-      ) : success ? (
-        <CheckCircle2 className="h-3 w-3 text-green-500" />
-      ) : (
-        <XCircle className="h-3 w-3 text-red-500" />
-      )}
-    </span>
-  )
-}
-// Legacy renderer retained only for historical replay compatibility.
-export function LegacyStepRow({
-  seg,
-  expanded,
-  onToggle,
-  animating,
-  sessionId,
-  sessionFiles,
-}: {
-  seg: ContentSegment
-  expanded: boolean
-  onToggle: () => void
-  animating: boolean
-  sessionId?: string | null
-  sessionFiles?: SessionFileResponse[]
-}) {
-  const openArtifact = useArtifactStore((s) => s.openArtifact)
-  const isTool = seg.type === 'tool_call'
-  const isSkill = isTool && seg.toolName === 'read_skill'
-  const toolLabel = (seg.toolName && TOOL_LABELS[seg.toolName]) || seg.toolName || seg.content
-  const argSummary = toolArgSummary(seg.toolName, seg.toolArgs)
-
-  // read_attachment 步骤：尝试按文件名解析本会话已上传文件，命中可预览类型则可点击预览。
-  // filename 省略时（默认读第一个附件），回退到列表首个文件，与后端解析逻辑一致。
-  const attachmentTarget: ArtifactTarget | null = (() => {
-    if (seg.toolName !== 'read_attachment' || !sessionId || !sessionFiles?.length) return null
-    const wanted = typeof seg.toolArgs?.filename === 'string' ? seg.toolArgs.filename.trim().toLowerCase() : ''
-    const file = wanted
-      ? sessionFiles.find((f) => f.filename.trim().toLowerCase() === wanted)
-      : sessionFiles[0]
-    if (!file) return null
-    const ext = sessionFileExt(file)
-    if (!isPreviewable(ext)) return null
-    return { id: file.id, filename: file.filename, fileType: ext, source: 'session-file', sessionId }
-  })()
-
-  // 检索类工具（语义检索/关键词检索）本次读到的文件：后端按 doc_id 解析出文件名/来源。
-  // 在步骤行内联展示，命中可预览类型即可点击预览（粒度到文件，不到 chunk）。
-  function fileTarget(f: ToolFile): ArtifactTarget | null {
-    const ext = extOf(f.filename)
-    if (!isPreviewable(ext)) return null
-    if (f.source === 'session-file') {
-      if (!sessionId) return null
-      return { id: f.id, filename: f.filename, fileType: ext, source: 'session-file', sessionId }
-    }
-    return { id: f.id, filename: f.filename, fileType: ext, source: 'document' }
-  }
-  const readFiles = isTool ? seg.files ?? [] : []
-
-  return (
-    <div className="rounded-lg border border-border/40 bg-background/40 overflow-hidden">
-      <button
-        onClick={onToggle}
-        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs hover:bg-muted/40 transition-colors cursor-pointer text-left"
-      >
-        {isSkill ? (
-          <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-        ) : isTool ? (
-          <Monitor className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-        ) : (
-          <Lightbulb className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-        )}
-        {isTool ? (
-          <span className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="shrink-0 text-foreground/80">{toolLabel}</span>
-            {attachmentTarget ? (
-              <span
-                role="link"
-                tabIndex={0}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  openArtifact(attachmentTarget)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    openArtifact(attachmentTarget)
-                  }
-                }}
-                className="min-w-0 truncate text-primary underline-offset-2 hover:underline cursor-pointer"
-                title="点击预览原文"
-              >
-                {attachmentTarget.filename}
-              </span>
-            ) : readFiles.length > 0 ? (
-              <InlineToolFiles files={readFiles} fileTarget={fileTarget} onOpen={openArtifact} />
-            ) : (
-              argSummary && (
-                <span className="min-w-0 truncate font-mono text-primary/80">{argSummary}</span>
-              )
-            )}
-          </span>
-        ) : (
-          <span className="truncate text-muted-foreground">{seg.content}</span>
-        )}
-        <ChevronDown
-          className="h-3.5 w-3.5 ml-auto text-muted-foreground/60 shrink-0 transition-transform duration-200"
-          style={{ transform: expanded ? 'rotate(0deg)' : 'rotate(-90deg)' }}
-        />
-      </button>
-
-      <div
-        className="grid transition-all duration-200 ease-in-out"
-        style={{
-          gridTemplateRows: expanded ? '1fr' : '0fr',
-          opacity: expanded ? 1 : 0,
-        }}
-      >
-        <div className="overflow-hidden">
-          <div className="px-2.5 pb-2.5 pt-1 border-t border-border/30">
-            {isTool ? (
-              <div className="space-y-1.5">
-                <ToolCallArguments args={seg.toolArgs} />
-                <p className="text-xs text-muted-foreground">
-                  {attachmentTarget ? (
-                    <>
-                      已读取附件原文{' '}
-                      <button
-                        onClick={() => openArtifact(attachmentTarget)}
-                        className="font-medium text-primary underline-offset-2 hover:underline cursor-pointer"
-                        title="点击预览原文"
-                      >
-                        {attachmentTarget.filename}
-                      </button>
-                    </>
-                  ) : isSkill ? (
-                    <>
-                      已加载技能 <span className="font-mono">{argSummary || toolLabel}</span>
-                    </>
-                  ) : readFiles.length > 0 ? (
-                    <>读到 {readFiles.length} 个文件 ：</>
-                  ) : (
-                    <>已调用 <span className="font-mono">{argSummary || toolLabel}</span></>
-                  )}
-                </p>
-                {/* 检索类工具读到的文件：内联可点击预览（命中可预览类型才可点） */}
-                {readFiles.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    {readFiles.map((f, fi) => {
-                      const target = fileTarget(f)
-                      return (
-                        <div key={`${f.id}-${fi}`} className="flex items-center gap-1.5 text-xs">
-                          <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
-                          {target ? (
-                            <button
-                              onClick={() => openArtifact(target)}
-                              className="truncate text-primary underline-offset-2 hover:underline cursor-pointer text-left"
-                              title="点击预览原文"
-                            >
-                              {f.filename}
-                            </button>
-                          ) : (
-                            <span className="truncate text-muted-foreground">{f.filename}</span>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="prose prose-sm max-w-none dark:prose-invert text-xs leading-relaxed **:text-xs [&>p]:mb-1 [&>p:last-child]:mb-0 text-muted-foreground **:text-muted-foreground">
-                <Streamdown mode={animating ? 'streaming' : 'static'} plugins={{ cjk: cjk }} isAnimating={animating} animated={STREAM_ANIMATION}>
-                  {seg.content}
-                </Streamdown>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// 旧格式兼容：思考过程折叠面板（Task 10.2）
-function ThinkingPanel({ thoughts }: { thoughts: string[] }) {
-  const [expanded, setExpanded] = useState(false)
-
-  return (
-    <div className="rounded-xl border border-border/50 bg-muted/30 overflow-hidden">
-      <button
-        onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
-      >
-        <Bot className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-        <span className="font-medium">思考过程</span>
-        <Badge variant="outline" className="text-[10px] px-1.5 py-0 ml-1">
-          {thoughts.length}
-        </Badge>
-        {expanded ? (
-          <ChevronUp className="h-3.5 w-3.5 ml-auto" />
-        ) : (
-          <ChevronDown className="h-3.5 w-3.5 ml-auto" />
-        )}
-      </button>
-      <div
-        className="grid transition-all duration-300 ease-in-out"
-        style={{
-          gridTemplateRows: expanded ? '1fr' : '0fr',
-          opacity: expanded ? 1 : 0,
-        }}
-      >
-        <div className="overflow-hidden">
-          <div className="px-3 pb-3 pt-1 space-y-2 border-t border-border/40">
-            {thoughts.map((thought, i) => (
-              <div key={i} className="flex items-start gap-2 text-xs text-muted-foreground">
-                <span className="w-1.5 h-1.5 rounded-full bg-primary/40 shrink-0 mt-1.5" />
-                <span className="leading-relaxed whitespace-pre-wrap">{thought}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// 新格式：工具调用状态展示（Task 10.3）
-function ToolCallsBlock({ toolCalls }: { toolCalls: ToolCallStatus[] }) {
-  return (
-    <div className="space-y-1.5 px-1">
-      {toolCalls.map((tc) => (
-        <div
-          key={tc.tool_call_id}
-          className="flex items-center gap-2 text-xs text-muted-foreground py-1 px-2 rounded-lg bg-muted/20"
-        >
-          {tc.status === 'calling' && (
-            <Loader2 className="h-3 w-3 animate-spin text-primary/70 shrink-0" />
-          )}
-          {tc.status === 'success' && (
-            <CheckCircle2 className="h-3 w-3 text-green-500 shrink-0" />
-          )}
-          {tc.status === 'failed' && (
-            <XCircle className="h-3 w-3 text-red-500 shrink-0" />
-          )}
-          <span className="font-mono text-[11px]">{tc.tool_name}</span>
-          {tc.duration_ms !== undefined && (
-            <span className="text-[10px] text-muted-foreground/70 ml-auto">
-              {tc.duration_ms}ms
-            </span>
-          )}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-// 旧格式兼容：Agent 思考步骤子组件
-function AgentStepsBlock({
-  steps,
-  hasContent,
-  index,
-  expandedRefs,
-  onToggleRef,
-}: {
-  steps: AgentStep[]
-  hasContent: boolean
-  index: number
-  expandedRefs: Set<number>
-  onToggleRef: (index: number) => void
-}) {
-  const refKey = -index - 100
-
-  return (
-    <div className="rounded-2xl rounded-bl-md bg-muted/40 border border-border/50 overflow-hidden">
-      {!hasContent && (
-        <div className="px-4 py-3 space-y-2">
-          {steps.map((step, stepIdx) => {
-            const isLatest = stepIdx === steps.length - 1
-            return (
-              <div key={stepIdx} className={`flex items-start gap-2 text-sm ${isLatest ? 'text-primary font-medium' : 'text-muted-foreground'}`}>
-                {isLatest ? (
-                  <span className="w-2 h-2 rounded-full bg-primary animate-pulse shrink-0 mt-1.5" />
-                ) : (
-                  <span className="w-2 h-2 rounded-full bg-primary/30 shrink-0 mt-1.5" />
-                )}
-                <span className="leading-relaxed">{step.detail}</span>
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {hasContent && (
-        <>
-          <button
-            onClick={() => onToggleRef(refKey)}
-            className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-          >
-            <Bot className="h-3.5 w-3.5 shrink-0" />
-            <span>深度检索 · {steps.length} 步完成</span>
-            <ChevronDown
-              className="h-3.5 w-3.5 ml-auto transition-transform duration-200"
-              style={{ transform: expandedRefs.has(refKey) ? 'rotate(0deg)' : 'rotate(-90deg)' }}
-            />
-          </button>
-          <div
-            className="grid transition-all duration-300 ease-in-out"
-            style={{
-              gridTemplateRows: expandedRefs.has(refKey) ? '1fr' : '0fr',
-              opacity: expandedRefs.has(refKey) ? 1 : 0,
-            }}
-          >
-            <div className="overflow-hidden">
-              <div className="px-4 pb-3 pt-1 space-y-1.5 border-t border-border/40">
-                {steps.map((step, stepIdx) => (
-                  <div key={stepIdx} className="flex items-start gap-2 text-xs text-muted-foreground">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary/30 shrink-0 mt-1.5" />
-                    <span className="leading-relaxed">{step.detail}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  )
 }
 
 // 用户消息附件 chip 行（发送时绑定的会话文件）。展示在用户气泡上方、右对齐。
@@ -1300,7 +816,7 @@ function MessageAttachments({
               <TooltipTrigger asChild>
                 <div
                   className={cn(
-                    'inline-flex items-center gap-1.5 h-8 pl-1.5 pr-2 rounded-xl border border-border bg-card text-xs text-foreground max-w-[15em] transition-colors hover:border-primary/40',
+                    'inline-flex items-center gap-1.5 h-8 pl-1.5 pr-2 rounded-lg border border-border bg-card text-xs text-foreground max-w-[15em] transition-colors hover:border-primary/40',
                     onPreview && 'cursor-pointer'
                   )}
                   onClick={() => onPreview?.()}
@@ -1311,11 +827,7 @@ function MessageAttachments({
                     </span>
                   ) : (
                     <span className="h-6 w-6 shrink-0 flex items-center justify-center">
-                      {isImg ? (
-                        <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                      ) : (
-                        <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-                      )}
+                      <FileTypeIcon fileName={a.filename} className="h-3.5 w-3.5" />
                     </span>
                   )}
                   <span className="truncate font-medium">{a.filename}</span>

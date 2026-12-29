@@ -26,13 +26,21 @@ import {
   UserCircle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useResizableSidebar } from '@/lib/hooks/use-resizable-sidebar'
 import { useSession } from '@/lib/session-context'
 import { useConfirm } from '@/lib/confirm-context'
 import { useAuth } from '@/lib/auth-context'
 import ProfileDialog from '@/components/ProfileDialog'
 import SettingsDialog from '@/components/SettingsDialog'
 import ArtifactPanel from '@/components/artifact/ArtifactPanel'
+import { MarqueeText } from '@/components/chat/MarqueeText'
+import { SidebarResizeHandle } from '@/components/ui/sidebar-resize-handle'
 import { useArtifactStore } from '@/stores/artifactStore'
+
+const SIDEBAR_INITIAL_WIDTH = 288
+const SIDEBAR_MAX_WIDTH = 420
+const SIDEBAR_COLLAPSE_WIDTH = 160
+const SIDEBAR_COLLAPSED_WIDTH = 48
 
 // 导航项配置。固定角色模型下不再用权限点驱动可见性，而是按 group + 角色推导：
 // - content：内容菜单，member/admin 均可见；
@@ -65,6 +73,18 @@ function Layout() {
   const isChat = location.pathname === '/chat'
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const {
+    width: sidebarWidth,
+    dragging: sidebarDragging,
+    handleProps: sidebarResizeHandleProps,
+  } = useResizableSidebar({
+    initialWidth: SIDEBAR_INITIAL_WIDTH,
+    maxWidth: SIDEBAR_MAX_WIDTH,
+    collapseWidth: SIDEBAR_COLLAPSE_WIDTH,
+    side: 'left',
+    enabled: sidebarOpen,
+    onCollapse: () => setSidebarOpen(false),
+  })
 
   // 路由切换时关闭 Artifact 预览面板：预览内容（会话附件/知识库文档原件）与具体页面绑定，
   // 离开页面后悬浮的预览已失去上下文，应随之收起。
@@ -167,16 +187,18 @@ function Layout() {
       {/* 侧边栏 */}
       <aside
         className={cn(
-          'shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col transition-[width] duration-200 ease-in-out overflow-hidden',
-          sidebarOpen ? 'w-60' : 'w-12'
+          'relative shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden',
+          !sidebarDragging && 'transition-[width] duration-200 ease-in-out',
         )}
+        style={{ width: sidebarOpen ? sidebarWidth : SIDEBAR_COLLAPSED_WIDTH }}
       >
         {/* 展开状态内容 */}
         <div
           className={cn(
-            'w-60 h-full flex flex-col transition-opacity duration-200',
+            'h-full shrink-0 flex flex-col transition-opacity duration-200',
             sidebarOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
           )}
+          style={{ width: sidebarWidth }}
         >
           {/* 顶部：标题 + toggle */}
           <div className="flex items-center justify-between px-4 py-3">
@@ -191,18 +213,18 @@ function Layout() {
           </div>
 
           {/* 常驻按钮区：新对话 + 导航。超管为纯平台管理身份，不使用对话/知识库功能，隐藏新对话。 */}
-          <div className="px-3 pt-3 pb-2 space-y-1">
+          <div className="px-3 pt-3 pb-2 space-y-0.5">
             {!isSuperAdmin && (
               <button
                 onClick={onNewSession}
                 className={cn(
-                  'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer transition-colors',
+                  'w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium cursor-pointer transition-colors',
                   isChat && (currentSessionId === null)
                     ? 'bg-sidebar-primary text-sidebar-primary-foreground'
-                    : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                    : 'text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                 )}
               >
-                <SquarePen className="h-4 w-4" />
+                <SquarePen className="h-4 w-4 shrink-0" />
                 <span>新对话</span>
               </button>
             )}
@@ -212,14 +234,14 @@ function Layout() {
                 to={item.to}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                    'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors',
                     isActive
                       ? 'bg-sidebar-primary text-sidebar-primary-foreground'
-                      : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                      : 'text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                   )
                 }
               >
-                <item.icon className="h-4 w-4" />
+                <item.icon className="h-4 w-4 shrink-0" />
                 {item.label}
               </NavLink>
             ))}
@@ -227,20 +249,20 @@ function Layout() {
 
           {/* 历史对话列表（超管不显示，纯平台管理身份不参与对话） */}
           {!isSuperAdmin ? (
-          <div className="flex-1 overflow-auto px-2 pt-2 pb-2 space-y-0.5">
-            <p className="px-3 pt-2 pb-1 text-xs text-sidebar-foreground/85 font-medium">历史对话</p>
+          <div className="flex-1 overflow-auto px-3 pt-2 pb-7 space-y-0.5">
+            <p className="px-3 pt-3 pb-1.5 text-xs font-medium tracking-wide text-sidebar-foreground/45">历史对话</p>
             {sessions.map((session) => (
               <div
                 key={session.id}
                 onClick={() => onSwitchSession(session.id)}
                 className={cn(
-                  'group flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors text-[13px]',
+                  'group flex items-center gap-2 px-3 py-1.5 rounded-lg cursor-pointer transition-colors text-sm',
                   currentSessionId === session.id && isChat
                     ? 'bg-sidebar-primary text-sidebar-primary-foreground font-medium'
-                    : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'
+                    : 'text-sidebar-foreground/65 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'
                 )}
               >
-                <span className="flex-1 truncate leading-snug">{session.title}</span>
+              <MarqueeText text={session.title} className="min-w-0 flex-1 leading-snug" />
                 <button
                   onClick={(e) => onDeleteSession(session, e)}
                   className={cn(
@@ -253,7 +275,7 @@ function Layout() {
                   <Trash2 className={cn(
                     'h-3 w-3',
                     currentSessionId === session.id && isChat
-                      ? 'text-sidebar-primary-foreground/70 hover:text-sidebar-primary-foreground'
+                      ? 'text-sidebar-primary-foreground/60 hover:text-sidebar-primary-foreground'
                       : 'text-muted-foreground hover:text-destructive'
                   )} />
                 </button>
@@ -270,8 +292,24 @@ function Layout() {
             <div className="flex-1" />
           )}
 
-          {/* 底部：当前登录者（紧凑一栏：头像+用户名+身份）。点击展开账号操作。 */}
-          <div className="border-t border-sidebar-border px-3 py-2 relative">
+          {/* 底部：当前登录者（紧凑一栏：头像+用户名+身份）。点击展开账号操作。
+              无上边框：上方叠加轻量渐进模糊 + 渐隐，历史对话滚到此处柔和淡出。 */}
+          <div className="px-3 py-2 relative">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-7 h-7">
+              <div
+                className="absolute inset-0 backdrop-blur-[1.5px]"
+                style={{
+                  maskImage: 'linear-gradient(to bottom, transparent 0%, black 100%)',
+                  WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 100%)',
+                }}
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: 'linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--sidebar) 80%, transparent) 65%, var(--sidebar) 100%)',
+                }}
+              />
+            </div>
             {/* 展开的操作菜单（个人资料 / 系统设置 / 修改密码 / 退出登录） */}
             {accountMenuOpen && (
               <>
@@ -316,9 +354,9 @@ function Layout() {
               title="账号"
             >
               {profile?.avatar ? (
-                <img src={profile.avatar} alt="" className="h-8 w-8 rounded-full object-cover shrink-0" />
+                <img src={profile.avatar} alt="" className="h-8 w-8 rounded-xl object-cover shrink-0" />
               ) : (
-                <div className="h-8 w-8 rounded-full bg-sidebar-primary/15 flex items-center justify-center shrink-0 text-sm font-medium text-sidebar-foreground">
+                <div className="h-8 w-8 rounded-xl bg-accent flex items-center justify-center shrink-0 text-sm font-medium text-sidebar-foreground">
                   {(profile?.username ?? '?').slice(0, 1).toUpperCase()}
                 </div>
               )}
@@ -391,11 +429,44 @@ function Layout() {
             ))}
           </div>
         </div>
+
+        {sidebarOpen ? (
+          <SidebarResizeHandle
+            edge="right"
+            dragging={sidebarDragging}
+            label="调整侧边栏宽度"
+            value={sidebarWidth}
+            max={SIDEBAR_MAX_WIDTH}
+            {...sidebarResizeHandleProps}
+          />
+        ) : (
+          <SidebarResizeHandle
+            edge="right"
+            dragging={false}
+            label="展开侧边栏"
+            value={SIDEBAR_COLLAPSED_WIDTH}
+            max={SIDEBAR_MAX_WIDTH}
+            role="button"
+            className="cursor-pointer"
+            onClick={() => setSidebarOpen(true)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                setSidebarOpen(true)
+              }
+            }}
+          />
+        )}
       </aside>
 
       {/* 主内容区 + Artifact 预览面板（flex 行：面板占用空间、从右滑入推挤内容） */}
       <main className="flex-1 min-w-0 flex overflow-hidden">
-        <div className={cn('flex-1 min-w-0 overflow-auto bg-background', !isChat && 'p-6')}>
+        <div
+          className={cn(
+            'flex-1 min-w-0 overflow-x-hidden bg-background',
+            isChat ? 'overflow-y-hidden' : 'scroll-stable overflow-y-auto p-6',
+          )}
+        >
           <Outlet />
         </div>
         <ArtifactPanel />
