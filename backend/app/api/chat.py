@@ -971,6 +971,10 @@ def _agent_event_to_sse(event: AgentEvent) -> dict | None:
             # 展示可点击预览的文件。落库进 agent_steps，历史回放可还原。
             "files": event.data.get("files", []),
         }
+        output = event.data.get("output")
+        if isinstance(output, str) and output:
+            # 工具输出只供前端 Trace 展开后展示，不改变模型上下文。
+            sse_data["output"] = output
         structured_content = event.data.get("structured_content")
         if structured_content is not None:
             # MCP 声明的结构化结果经通用校验后透传；原始工具正文仍不外发。

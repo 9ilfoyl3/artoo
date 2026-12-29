@@ -323,6 +323,7 @@ def test_sse_uses_channel_event_names():
             "success": True,
             "duration_ms": 3,
             "files": [],
+            "output": "observed",
             "structured_content": {
                 "kind": "dev.artoo.test.echo.v1",
                 "data": {"value": "observed"},
@@ -340,6 +341,7 @@ def test_sse_uses_channel_event_names():
         "success": True,
         "duration_ms": 3,
         "files": [],
+        "output": "observed",
         "structured_content": {
             "kind": "dev.artoo.test.echo.v1",
             "data": {"value": "observed"},
