@@ -51,7 +51,29 @@ class ArtifactService:
     async def list_for_session(self, tenant_id: str, owner_id: str, session_id: str) -> list[dict]:
         async with async_session() as db:
             rows = (await db.execute(select(Artifact).where(Artifact.tenant_id == tenant_id, Artifact.owner_user_id == owner_id, Artifact.session_id == session_id).order_by(Artifact.created_at))).scalars().all()
-            return [{"id": row.id, "session_id": row.session_id, "name": row.name, "kind": row.kind} for row in rows]
+            if not rows:
+                return []
+            versions = (await db.execute(
+                select(ArtifactVersion)
+                .where(ArtifactVersion.artifact_id.in_([row.id for row in rows]))
+                .order_by(ArtifactVersion.artifact_id, ArtifactVersion.version.desc())
+            )).scalars().all()
+            latest: dict[str, ArtifactVersion] = {}
+            for version in versions:
+                latest.setdefault(version.artifact_id, version)
+            result = []
+            for row in rows:
+                version = latest.get(row.id)
+                result.append({
+                    "id": row.id,
+                    "session_id": row.session_id,
+                    "name": row.name,
+                    "kind": row.kind,
+                    "version": version.version if version else 1,
+                    "size": version.size if version else None,
+                    "mime_type": version.mime_type if version else None,
+                })
+            return result
 
 async def bind_message_artifacts(message_id: str, tenant_id: str | None, steps: list[dict]) -> None:
     """Bind structured artifact_published tool results to an assistant message."""
