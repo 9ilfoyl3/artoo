@@ -5,7 +5,19 @@ import type { StructuredToolContent } from './structuredResult'
 
 const BASE_URL = '/api'
 
+export interface SessionArtifact {
+  id: string
+  session_id: string
+  name: string
+  kind?: string | null
+  version?: number
+  size?: number | null
+  mime_type?: string | null
+}
+
 export const artifactApi = {
+  list: (sessionId: string): Promise<SessionArtifact[]> =>
+    request(`/sessions/${encodeURIComponent(sessionId)}/artifacts`),
   download: async (artifactId: string, version: number): Promise<Blob> => {
     const response = await fetch(
       `${BASE_URL}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}/download`,

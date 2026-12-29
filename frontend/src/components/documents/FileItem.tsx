@@ -1,13 +1,8 @@
 import { useState, useEffect } from 'react'
-import {
-  Loader2,
-  FileText,
-  File,
-  FileSpreadsheet,
-  Presentation,
-} from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { documentApi } from '@/lib/api'
+import { FileTypeIcon } from '@/lib/fileTypeIcon'
 
 // 文档数据类型
 export interface DocumentItem {
@@ -53,29 +48,6 @@ interface FileItemProps {
   isSelected: boolean
   onSelect: (id: string) => void
   onRetry?: (id: string) => void
-}
-
-// 根据文件类型返回对应图标
-function FileIcon({ filename, className }: { filename: string; className?: string }) {
-  const ext = filename.split('.').pop()?.toLowerCase() || ''
-  const iconClass = className || 'h-6 w-6'
-
-  if (['pdf'].includes(ext)) {
-    return <FileText className={`${iconClass} text-red-400`} />
-  }
-  if (['doc', 'docx'].includes(ext)) {
-    return <FileText className={`${iconClass} text-blue-400`} />
-  }
-  if (['xls', 'xlsx', 'csv'].includes(ext)) {
-    return <FileSpreadsheet className={`${iconClass} text-green-500`} />
-  }
-  if (['ppt', 'pptx'].includes(ext)) {
-    return <Presentation className={`${iconClass} text-orange-400`} />
-  }
-  if (['md', 'txt'].includes(ext)) {
-    return <FileText className={`${iconClass} text-muted-foreground`} />
-  }
-  return <File className={`${iconClass} text-muted-foreground`} />
 }
 
 // 状态标签
@@ -197,7 +169,7 @@ function FileThumbnail({ filename, status, docId }: { filename: string; status: 
       </div>
       {/* 文件类型图标 - 线条下方 */}
       <div className="flex items-center justify-center mt-auto pb-0.5">
-        <FileIcon filename={filename} className="h-5 w-5" />
+        <FileTypeIcon fileName={filename} className="h-5 w-5" />
       </div>
     </div>
   )
