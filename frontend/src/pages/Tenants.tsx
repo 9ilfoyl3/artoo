@@ -14,7 +14,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import TableSkeleton from '@/components/skeletons/TableSkeleton'
 import { AvatarPicker } from '@/components/AvatarPicker'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 
 // 租户管理页面（平台级，仅 Super_Admin / tenant:manage）：
 // 创建租户（自动建初始租户管理员，返回一次性临时密码）+ 启停 + 下钻该租户用户做兜底管理。

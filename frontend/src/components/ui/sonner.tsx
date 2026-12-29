@@ -1,27 +1,12 @@
-import { Toaster as Sonner } from 'sonner'
+import { Toaster as BeuiToaster } from '@/components/motion/animated-toast-stack'
 
-type ToasterProps = React.ComponentProps<typeof Sonner>
-
-function Toaster({ ...props }: ToasterProps) {
+function Toaster({ position = 'top-center' }: { position?: 'top-left' | 'top-center' | 'top-right' | 'bottom-left' | 'bottom-center' | 'bottom-right' }) {
   return (
-    <Sonner
-      className="toaster group"
-      toastOptions={{
-        classNames: {
-          toast:
-            'group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-primary/20 group-[.toaster]:shadow-lg',
-          description: 'group-[.toast]:text-muted-foreground',
-          actionButton:
-            'group-[.toast]:bg-primary group-[.toast]:text-primary-foreground',
-          cancelButton:
-            'group-[.toast]:bg-muted group-[.toast]:text-muted-foreground',
-          success: 'group-[.toaster]:border-primary/20',
-          error: 'group-[.toaster]:border-primary/20',
-          warning: 'group-[.toaster]:border-primary/20',
-          info: 'group-[.toaster]:border-primary/20',
-        },
-      }}
-      {...props}
+    <BeuiToaster
+      position={position}
+      richColors
+      closeButton
+      labels={{ dismiss: '关闭通知', region: '通知' }}
     />
   )
 }

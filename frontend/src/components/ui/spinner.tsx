@@ -1,4 +1,4 @@
-import { Loader2 } from "lucide-react"
+import { Loader } from "@/components/motion/loader"
 import { cn } from "@/lib/utils"
 
 interface SpinnerProps {
@@ -8,9 +8,9 @@ interface SpinnerProps {
 }
 
 const sizeMap = {
-  sm: "h-3.5 w-3.5",
-  md: "h-4 w-4",
-  lg: "h-8 w-8",
+  sm: 14,
+  md: 16,
+  lg: 32,
 } as const
 
 /**
@@ -19,8 +19,10 @@ const sizeMap = {
  */
 function Spinner({ className, size = "md" }: SpinnerProps) {
   return (
-    <Loader2
-      className={cn("animate-spin text-primary", sizeMap[size], className)}
+    <Loader
+      variant="spinner"
+      size={sizeMap[size]}
+      className={cn("text-primary", className)}
     />
   )
 }

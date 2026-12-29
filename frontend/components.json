@@ -13,5 +13,8 @@
     "utils": "@/lib/utils",
     "ui": "@/components/ui",
     "lib": "@/lib"
+  },
+  "registries": {
+    "@beui": "https://beui.dev/r/{name}.json"
   }
 }

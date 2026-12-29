@@ -22,7 +22,7 @@ function RetrievalResultsSkeleton({ count = 4 }: RetrievalResultsSkeletonProps) 
         {Array.from({ length: count }).map((_, i) => (
           <div
             key={i}
-            className="rounded-xl border border-border/60 bg-card shadow-sm p-4"
+            className="rounded-2xl border border-border/60 bg-card shadow-sm p-4"
           >
             {/* 顶部行：文件名 + 分数 */}
             <div className="flex items-center justify-between mb-2.5">

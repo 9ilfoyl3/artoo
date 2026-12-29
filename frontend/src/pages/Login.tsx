@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { useAuth } from '@/lib/auth-context'
 import { authApi } from '@/lib/api'
 import { Button } from '@/components/ui/button'

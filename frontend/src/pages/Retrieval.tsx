@@ -19,6 +19,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/components/ui/tooltip'
 import RetrievalResultsSkeleton from '@/components/skeletons/RetrievalResultsSkeleton'
 
@@ -118,12 +119,12 @@ function Retrieval() {
         <form onSubmit={handleSearch} className="space-y-3 mb-8">
           {/* 搜索栏 */}
           <div className="relative">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="输入检索查询，回车开始检索…"
-              className="h-12 pl-11 pr-28 text-[15px] rounded-xl shadow-sm border-border/70 focus-visible:ring-2 focus-visible:ring-primary/30"
+              leftIcon={<Search className="h-4 w-4" />}
+              className="h-12 pr-28 text-[15px] rounded-2xl shadow-sm border-border/70 focus-visible:ring-2 focus-visible:ring-primary/30"
             />
             <Button
               type="submit"
@@ -156,22 +157,13 @@ function Retrieval() {
             </Select>
 
             {/* 模式分段控件 */}
-            <div className="inline-flex h-9 items-center rounded-lg bg-muted/60 p-0.5">
-              {MODES.map((m) => (
-                <button
-                  key={m.value}
-                  type="button"
-                  onClick={() => setMode(m.value)}
-                  className={`h-8 px-3.5 text-sm rounded-md transition-colors cursor-pointer ${
-                    mode === m.value
-                      ? 'bg-card text-foreground shadow-sm font-medium'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+            <Tabs value={mode} onValueChange={setMode} variant="segment">
+              <TabsList>
+                {MODES.map((m) => (
+                  <TabsTrigger key={m.value} value={m.value}>{m.label}</TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
 
             {/* Top-K 步进器 */}
             <div className="inline-flex h-9 items-center rounded-lg bg-card border border-border/70 overflow-hidden">
@@ -201,7 +193,7 @@ function Retrieval() {
 
         {/* 错误提示 */}
         {isError && (
-          <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3.5 mb-6">
+          <div className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 p-3.5 mb-6">
             <AlertCircle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
             <p className="text-sm text-destructive">
               {searchMutation.error?.message || '检索失败'}
@@ -302,7 +294,7 @@ function ResultCard({
   }
 
   return (
-    <div className="group rounded-xl border border-border/60 bg-card shadow-sm transition-all hover:border-border hover:shadow-md">
+    <div className="group rounded-2xl border border-border/60 bg-card shadow-sm transition-all hover:border-border hover:shadow-md">
       <div className="p-4">
         {/* 顶部行：序号 + 文件名 + 路由 + 分数 */}
         <div className="flex items-center justify-between gap-3 mb-2.5">
@@ -453,7 +445,7 @@ function RetrievalTracePanel({
       </div>
 
       {/* 链路卡片 */}
-      <div className="rounded-xl border border-border/60 bg-card shadow-sm p-5">
+      <div className="rounded-2xl border border-border/60 bg-card shadow-sm p-5">
         <div className="grid grid-cols-1 md:grid-cols-[180px_1fr] gap-x-8 gap-y-5">
           {/* 三路召回 */}
           <div>

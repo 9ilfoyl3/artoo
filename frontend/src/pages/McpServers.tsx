@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { Plus, Pencil, Trash2, Zap, Plug, Loader2, CheckCircle, XCircle, Wrench, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import { mcpConfigApi } from '@/lib/api'
 import type { MCPAuthType, MCPConfigItem, MCPConfigPayload, MCPTestResult, MCPToolMeta, MCPTransport } from '@/lib/api'
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/motion/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import CardGridSkeleton from '@/components/skeletons/CardGridSkeleton'
 
@@ -337,7 +338,7 @@ function McpServers() {
           {configs.map((config) => (
             <div
               key={config.id}
-              className="group relative rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
+              className="group relative rounded-2xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
             >
               {/* 启用状态标记 */}
               <div className="absolute top-4 right-4">
@@ -567,15 +568,12 @@ function McpServers() {
                   加密存储，保存后不再回显明文。同时用作上下文透传的签名密钥
                 </p>
                 {editingItem?.has_auth_token && (
-                  <label className="flex items-center gap-2 mt-2 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.clearToken}
-                      onChange={(e) => setForm({ ...form, clearToken: e.target.checked, authToken: '' })}
-                      className="rounded border-border"
-                    />
-                    清除已保存的凭据
-                  </label>
+                  <Checkbox
+                    checked={form.clearToken}
+                    onCheckedChange={(checked) => setForm({ ...form, clearToken: checked, authToken: '' })}
+                    label="清除已保存的凭据"
+                    className="mt-2"
+                  />
                 )}
               </div>
             )}
@@ -595,32 +593,19 @@ function McpServers() {
             </div>
 
             <div className="rounded-lg border border-border/60 p-3">
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.forwardContext}
-                  onChange={(e) => setForm({ ...form, forwardContext: e.target.checked })}
-                  className="rounded border-border mt-0.5"
-                />
-                <span className="text-sm">
-                  透传调用方上下文
-                  <span className="block text-xs text-muted-foreground mt-1">
-                    把当前会话 ID、租户与终端用户标识随调用带给该服务，供其做自己的权限隔离。
-                    仅在你信任该服务时开启；配了凭据时会附带 HMAC 签名，对方可验证来源。
-                  </span>
-                </span>
-              </label>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="mcp_enabled"
-                checked={form.enabled}
-                onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-                className="rounded border-border"
+              <Checkbox
+                checked={form.forwardContext}
+                onCheckedChange={(checked) => setForm({ ...form, forwardContext: checked })}
+                label="透传调用方上下文"
+                description="把当前会话 ID、租户与终端用户标识随调用带给该服务，供其做自己的权限隔离。仅在你信任该服务时开启；配了凭据时会附带 HMAC 签名，对方可验证来源。"
               />
-              <Label htmlFor="mcp_enabled" className="text-sm font-normal cursor-pointer">启用该服务（停用后其工具不再被发现）</Label>
             </div>
+            <Checkbox
+              id="mcp_enabled"
+              checked={form.enabled}
+              onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+              label="启用该服务（停用后其工具不再被发现）"
+            />
 
             {/* 对话框内测试结果 */}
             {dialogTestResult && <McpTestResultPanel result={dialogTestResult} />}

@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { Upload, Building2, UserCircle } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { Button } from '@/components/ui/button'
 
 // 头像选择器：选图后读成 data URL 回传父组件。限 ≤2MB、png/jpeg/webp（与后端一致）。

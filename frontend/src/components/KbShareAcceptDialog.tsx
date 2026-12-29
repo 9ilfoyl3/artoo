@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { AlertCircle, UserRound, Eye } from 'lucide-react'
 import { kbShareLinkApi } from '@/lib/api'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'

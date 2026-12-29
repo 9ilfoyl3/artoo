@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import TableSkeleton from '@/components/skeletons/TableSkeleton'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 
 // 用途标签按身份区分用词：超管视角才有"租户"概念；租户管理员视角统一叫"空间"。
 // - create_tenant：仅超管可见（建一个新租户 + 其管理员）。

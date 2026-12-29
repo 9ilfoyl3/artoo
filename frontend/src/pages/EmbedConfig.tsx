@@ -11,6 +11,7 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/motion/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import CardGridSkeleton from '@/components/skeletons/CardGridSkeleton'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -221,7 +222,7 @@ function EmbedConfig() {
     return (
       <div
         key={item.id}
-        className={`rounded-xl border p-4 transition-all duration-200 hover:shadow-md ${
+        className={`rounded-2xl border p-4 transition-all duration-200 hover:shadow-md ${
           item.is_active ? 'border-green-500/50 bg-green-50/50 dark:bg-green-950/10' : 'border-border bg-card'
         }`}
       >
@@ -357,7 +358,7 @@ function EmbedConfig() {
           </Button>
         </div>
         {embeddingConfigs.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground text-sm">
+          <div className="rounded-2xl border border-dashed border-border p-8 text-center text-muted-foreground text-sm">
             暂无配置，请添加远程 Embedding 服务
           </div>
         ) : (
@@ -377,7 +378,7 @@ function EmbedConfig() {
           </Button>
         </div>
         {rerankConfigs.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground text-sm">
+          <div className="rounded-2xl border border-dashed border-border p-8 text-center text-muted-foreground text-sm">
             暂无配置，请添加远程 Rerank 服务
           </div>
         ) : (
@@ -470,32 +471,20 @@ function EmbedConfig() {
             </div>
 
             {form.config_type === 'embedding' && (
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="sparse_enabled"
-                  checked={form.sparse_enabled}
-                  onChange={(e) => setForm({ ...form, sparse_enabled: e.target.checked })}
-                  className="rounded"
-                />
-                <Label htmlFor="sparse_enabled" className="text-sm font-normal">
-                  启用 Sparse 向量（需远程服务支持 /embed_sparse 端点，如 TEI 部署的 BGE-M3）
-                </Label>
-              </div>
+              <Checkbox
+                id="sparse_enabled"
+                checked={form.sparse_enabled}
+                onCheckedChange={(checked) => setForm({ ...form, sparse_enabled: checked })}
+                label="启用 Sparse 向量（需远程服务支持 /embed_sparse 端点，如 TEI 部署的 BGE-M3）"
+              />
             )}
 
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="is_active"
-                checked={form.is_active}
-                onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
-                className="rounded"
-              />
-              <Label htmlFor="is_active" className="text-sm font-normal">
-                立即启用（将替换当前使用的{form.config_type === 'embedding' ? ' Embedding' : ' Rerank'} 服务）
-              </Label>
-            </div>
+            <Checkbox
+              id="is_active"
+              checked={form.is_active}
+              onCheckedChange={(checked) => setForm({ ...form, is_active: checked })}
+              label={`立即启用（将替换当前使用的${form.config_type === 'embedding' ? ' Embedding' : ' Rerank'} 服务）`}
+            />
 
             {/* 测试结果 */}
             {testResult && (

@@ -159,7 +159,7 @@ function PageShell({
           </Link>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-card">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-border bg-card">
         {children}
       </div>
     </div>

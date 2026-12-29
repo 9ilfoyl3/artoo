@@ -18,7 +18,9 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/motion/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import CardGridSkeleton from '@/components/skeletons/CardGridSkeleton'
 
 interface LLMConfigItem {
@@ -287,13 +289,13 @@ function Models() {
       {/* 搜索栏 + 筛选 + 视图切换 */}
       {configs.length > 0 && (
         <div className="flex items-center gap-3 mb-4">
-          <div className="relative flex-1 max-w-xs">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <div className="flex-1 max-w-xs">
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索模型名称..."
-              className="pl-9 h-9"
+              leftIcon={<Search className="h-4 w-4" />}
+              className="h-9"
             />
           </div>
           <Select value={filterProvider} onValueChange={setFilterProvider}>
@@ -306,20 +308,18 @@ function Models() {
               <SelectItem value="vllm">远端 API</SelectItem>
             </SelectContent>
           </Select>
-          <div className="flex items-center border border-border rounded-lg p-0.5 ml-auto">
-            <button
-              onClick={() => setViewMode('grid')}
-              className={`p-1.5 rounded-md cursor-pointer transition-colors ${viewMode === 'grid' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={`p-1.5 rounded-md cursor-pointer transition-colors ${viewMode === 'list' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
-            >
-              <List className="h-4 w-4" />
-            </button>
-          </div>
+          <Tabs
+            value={viewMode}
+            onValueChange={(next) => setViewMode(next as 'grid' | 'list')}
+            variant="segment"
+            className="ml-auto shrink-0"
+            aria-label="模型视图"
+          >
+            <TabsList>
+              <TabsTrigger value="grid" icon={<LayoutGrid className="h-4 w-4" />} aria-label="网格视图" />
+              <TabsTrigger value="list" icon={<List className="h-4 w-4" />} aria-label="列表视图" />
+            </TabsList>
+          </Tabs>
         </div>
       )}
 
@@ -347,7 +347,7 @@ function Models() {
             {filteredConfigs.map((config) => (
               <div
                 key={config.id}
-                className="group relative rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
+                className="group relative rounded-2xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5"
               >
                 {config.is_default && (
                   <div className="absolute top-4 right-4">
@@ -404,7 +404,7 @@ function Models() {
         </div>
       ) : (
         /* 列表视图 */
-        <div className="border border-border rounded-xl animate-in fade-in-0 duration-500">
+        <div className="border border-border rounded-2xl animate-in fade-in-0 duration-500">
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-muted/80 backdrop-blur-sm border-b border-border">
               <tr>
@@ -576,36 +576,24 @@ function Models() {
               </div>
             )}
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1">
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="is_default"
-                  checked={form.is_default}
-                  onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
-                  className="rounded border-border"
-                />
-                <Label htmlFor="is_default" className="text-sm font-normal cursor-pointer">设为默认模型</Label>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="chat_visible"
-                  checked={form.chat_visible}
-                  onChange={(e) => setForm({ ...form, chat_visible: e.target.checked })}
-                  className="rounded border-border"
-                />
-                <Label htmlFor="chat_visible" className="text-sm font-normal cursor-pointer">允许在对话中选择</Label>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="stream_enabled"
-                  checked={form.stream_enabled}
-                  onChange={(e) => setForm({ ...form, stream_enabled: e.target.checked })}
-                  className="rounded border-border"
-                />
-                <Label htmlFor="stream_enabled" className="text-sm font-normal cursor-pointer">启用流式输出</Label>
-              </div>
+              <Checkbox
+                id="is_default"
+                checked={form.is_default}
+                onCheckedChange={(checked) => setForm({ ...form, is_default: checked })}
+                label="设为默认模型"
+              />
+              <Checkbox
+                id="chat_visible"
+                checked={form.chat_visible}
+                onCheckedChange={(checked) => setForm({ ...form, chat_visible: checked })}
+                label="允许在对话中选择"
+              />
+              <Checkbox
+                id="stream_enabled"
+                checked={form.stream_enabled}
+                onCheckedChange={(checked) => setForm({ ...form, stream_enabled: checked })}
+                label="启用流式输出"
+              />
             </div>
             {dialogTestResult && (
               <div className={`p-2.5 rounded-lg text-xs ${dialogTestResult.success ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>

@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -25,7 +26,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import CardGridSkeleton from '@/components/skeletons/CardGridSkeleton'
 import KBCapacityBar from '@/components/KBCapacityBar'
 import KbShareAcceptDialog from '@/components/KbShareAcceptDialog'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 
 // 知识库数据类型（kb-sharing-refinement：附带归属、可见性与组织开放维度，用于前端按钮显隐 + 关系标签）
 interface KnowledgeBaseItem {
@@ -437,21 +438,13 @@ function KnowledgeBase() {
       <div className="flex items-center justify-between gap-3 mb-6 flex-wrap">
         {/* 关系分段控件 */}
         <div className="flex items-center gap-3">
-          <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/60 p-0.5">
-            {relationTabs.map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => setRelation(tab.key)}
-                className={`px-3 py-1.5 text-sm rounded-md transition-colors cursor-pointer ${
-                  relation === tab.key
-                    ? 'bg-background text-foreground shadow-sm font-medium'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          <Tabs value={relation} onValueChange={(next) => setRelation(next as RelationFilter)} variant="segment">
+            <TabsList>
+              {relationTabs.map((tab) => (
+                <TabsTrigger key={tab.key} value={tab.key}>{tab.label}</TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
           {!isLoading && (
             <span className="text-xs text-muted-foreground">共 {totalCount} 个</span>
           )}
@@ -459,28 +452,29 @@ function KnowledgeBase() {
 
         <div className="flex items-center gap-2">
           {/* 搜索框 */}
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <div>
             <Input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="搜索知识库"
-              className="pl-8 pr-8 h-9 w-48"
+              leftIcon={<Search className="h-4 w-4" />}
+              rightIcon={searchInput ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  className="pointer-events-auto text-muted-foreground hover:text-foreground"
+                  title="清除"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : undefined}
+              className="h-9 w-48"
             />
-            {searchInput && (
-              <button
-                onClick={() => setSearchInput('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                title="清除"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
           </div>
 
           {/* 排序下拉 */}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            <DropdownMenuTrigger>
               <Button variant="outline" size="sm" className="h-9 gap-1.5">
                 <ArrowUpDown className="h-3.5 w-3.5" />
                 {sortLabel}
@@ -542,7 +536,7 @@ function KnowledgeBase() {
             <Link
               key={kb.id}
               to={`/knowledge-bases/${kb.id}`}
-              className="group relative block rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5 cursor-pointer"
+              className="group relative block rounded-2xl border border-border bg-card p-5 transition-all duration-200 hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5 cursor-pointer"
             >
               {/* 操作按钮：仅 owner 可见（展示层防御，真正鉴权在后端 owner-only 守卫） */}
               {mutable && (
@@ -637,8 +631,7 @@ function KnowledgeBase() {
                       <span className="text-xs text-muted-foreground">{rel.detail}</span>
                     )}
                     {kb.visibility === 'organization' && (
-                      <Badge variant="outline" className="text-xs gap-1">
-                        <Globe className="h-3 w-3" />
+                      <Badge variant="outline" className="text-xs gap-1" icon={<Globe className="h-3 w-3" />} showIcon>
                         {kb.org_permission === 'write' ? '读写' : '只读'}
                       </Badge>
                     )}

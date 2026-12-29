@@ -174,7 +174,7 @@ export default function Landing() {
           <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
               to="/login"
-              className="group flex items-center gap-2 rounded-[20px] bg-white px-7 py-[15px] text-sm font-medium text-black shadow-lg transition-all hover:bg-white/90"
+              className="group flex items-center gap-2 rounded-2xl bg-white px-7 py-[15px] text-sm font-medium text-black shadow-lg transition-all hover:bg-white/90"
             >
               开始使用
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />

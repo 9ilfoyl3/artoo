@@ -15,7 +15,7 @@ function ChunkListSkeleton({ count = 4 }: ChunkListSkeletonProps) {
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
-          className="rounded-xl border border-border/60 bg-card overflow-hidden"
+          className="rounded-2xl border border-border/60 bg-card overflow-hidden"
         >
           {/* 切片头部 */}
           <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border/40 bg-muted/20">

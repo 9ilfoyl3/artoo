@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Building2, UserCircle, BadgeCheck } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/components/motion/animated-toast-stack'
 import { useAuth } from '@/lib/auth-context'
 import { authApi } from '@/lib/api'
 import { roleLabel } from '@/lib/labels'
@@ -87,7 +87,7 @@ export default function ProfileDialog({ open, onOpenChange }: ProfileDialogProps
         </DialogHeader>
 
         {/* 资料头部：头像 + 用户名 + 身份徽章 */}
-        <div className="mx-6 rounded-xl border border-border bg-muted/40 p-4 flex items-center gap-4">
+        <div className="mx-6 rounded-2xl border border-border bg-muted/40 p-4 flex items-center gap-4">
           <div className="relative shrink-0">
             {avatar ? (
               <img src={avatar} alt="头像" className="h-20 w-20 rounded-full object-cover border border-border" />

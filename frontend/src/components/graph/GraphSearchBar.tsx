@@ -31,8 +31,7 @@ export default function GraphSearchBar({ onSearch, egoActive, onBackToOverview }
 
   return (
     <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <div>
         <Input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -40,18 +39,19 @@ export default function GraphSearchBar({ onSearch, egoActive, onBackToOverview }
             if (e.key === 'Enter') submit()
           }}
           placeholder="搜索实体名…"
-          className="h-9 w-56 bg-card/90 pl-8 pr-8 shadow-sm backdrop-blur"
+          leftIcon={<Search className="h-4 w-4" />}
+          rightIcon={draft ? (
+            <button
+              type="button"
+              onClick={() => setDraft('')}
+              className="pointer-events-auto text-muted-foreground hover:text-foreground"
+              title="清空"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : undefined}
+          className="h-9 w-56 bg-card/90 shadow-sm backdrop-blur"
         />
-        {draft && (
-          <button
-            type="button"
-            onClick={() => setDraft('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-            title="清空"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
       </div>
 
       {egoActive && (

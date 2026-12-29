@@ -1,92 +1,131 @@
-import * as React from "react"
-import * as DialogPrimitive from "@radix-ui/react-dialog"
-import { X } from "lucide-react"
+import { Children, isValidElement, type ReactNode } from "react"
+import {
+  CenterMorphModal,
+  CenterMorphModalContent,
+} from "@/components/motion/center-morph-modal"
 import { cn } from "@/lib/utils"
 
-const Dialog = DialogPrimitive.Root
-const DialogTrigger = DialogPrimitive.Trigger
-const DialogPortal = DialogPrimitive.Portal
-const DialogClose = DialogPrimitive.Close
+const TITLE_ID = "beui-dialog-title"
+const DESCRIPTION_ID = "beui-dialog-description"
 
-const DialogOverlay = React.forwardRef<
-  React.ComponentRef<typeof DialogPrimitive.Overlay>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
->(({ className, ...props }, ref) => (
-  <DialogPrimitive.Overlay
-    ref={ref}
-    className={cn(
-      "fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
-      className
-    )}
-    {...props}
-  />
-))
-DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
+function textOf(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join("")
+  if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children)
+  return ""
+}
 
-const DialogContent = React.forwardRef<
-  React.ComponentRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg",
-        className
-      )}
-      {...props}
+function decorateChildren(children: ReactNode): ReactNode {
+  return Children.map(children, (child) => {
+    if (!isValidElement<Record<string, unknown>>(child)) return child
+    const props = child.props
+    const childNodes = props.children == null
+      ? undefined
+      : decorateChildren(props.children as ReactNode)
+    if (child.type === DialogTitle) {
+      return (
+        <DialogTitle id={(props.id as string | undefined) ?? TITLE_ID}>
+          {childNodes}
+        </DialogTitle>
+      )
+    }
+    if (child.type === DialogDescription) {
+      return (
+        <DialogDescription id={(props.id as string | undefined) ?? DESCRIPTION_ID}>
+          {childNodes}
+        </DialogDescription>
+      )
+    }
+    if (childNodes === undefined) return child
+    return <child.type {...props}>{childNodes}</child.type>
+  })
+}
+
+function findTitle(node: ReactNode): string {
+  let title = ""
+  Children.forEach(node, (child) => {
+    if (title || !isValidElement<{ children?: ReactNode }>(child)) return
+    if (child.type === DialogTitle) title = textOf(child.props.children).trim()
+    else title = findTitle(child.props.children)
+  })
+  return title
+}
+
+function hasDescription(node: ReactNode): boolean {
+  let found = false
+  Children.forEach(node, (child) => {
+    if (found || !isValidElement<{ children?: ReactNode }>(child)) return
+    if (child.type === DialogDescription) found = true
+    else found = hasDescription(child.props.children)
+  })
+  return found
+}
+
+interface DialogProps {
+  open?: boolean
+  defaultOpen?: boolean
+  onOpenChange?: (open: boolean) => void
+  children: ReactNode
+}
+
+function Dialog({ open, defaultOpen, onOpenChange, children }: DialogProps) {
+  return (
+    <CenterMorphModal
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={onOpenChange}
+      labels={{ close: "关闭", dismiss: "关闭对话框" }}
     >
       {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
-        <X className="h-4 w-4" />
-        <span className="sr-only">Close</span>
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPortal>
-))
-DialogContent.displayName = DialogPrimitive.Content.displayName
+    </CenterMorphModal>
+  )
+}
 
-const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex flex-col space-y-1.5 text-center sm:text-left", className)} {...props} />
-)
-DialogHeader.displayName = "DialogHeader"
+interface DialogContentProps {
+  children: ReactNode
+  className?: string
+  onOpenAutoFocus?: (event: Event) => void
+  [key: string]: unknown
+}
 
-const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", className)} {...props} />
-)
-DialogFooter.displayName = "DialogFooter"
+function DialogContent({ children, className, onOpenAutoFocus: _onOpenAutoFocus, ...props }: DialogContentProps) {
+  const title = findTitle(children) || "对话框"
+  const describedBy = hasDescription(children) ? DESCRIPTION_ID : undefined
 
-const DialogTitle = React.forwardRef<
-  React.ComponentRef<typeof DialogPrimitive.Title>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>
->(({ className, ...props }, ref) => (
-  <DialogPrimitive.Title
-    ref={ref}
-    className={cn("text-lg font-semibold leading-none tracking-tight", className)}
-    {...props}
-  />
-))
-DialogTitle.displayName = DialogPrimitive.Title.displayName
+  return (
+    <CenterMorphModalContent
+      ariaLabel={title}
+      ariaDescribedBy={describedBy}
+      closeButtonLabel="关闭"
+      {...props}
+      className={cn(
+        "scroll-stable grid w-full max-w-lg max-h-[calc(100vh-4rem)] gap-4 overflow-y-auto p-6",
+        className,
+      )}
+    >
+      {decorateChildren(children)}
+    </CenterMorphModalContent>
+  )
+}
 
-const DialogDescription = React.forwardRef<
-  React.ComponentRef<typeof DialogPrimitive.Description>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>
->(({ className, ...props }, ref) => (
-  <DialogPrimitive.Description
-    ref={ref}
-    className={cn("text-sm text-muted-foreground", className)}
-    {...props}
-  />
-))
-DialogDescription.displayName = DialogPrimitive.Description.displayName
+function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("flex flex-col gap-1.5 text-center sm:text-left", className)} {...props} />
+}
+
+function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)} {...props} />
+}
+
+function DialogTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
+  return <h2 className={cn("text-lg font-semibold leading-tight tracking-tight", className)} {...props} />
+}
+
+function DialogDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
+  return <p className={cn("text-sm text-muted-foreground", className)} {...props} />
+}
 
 export {
   Dialog,
-  DialogPortal,
-  DialogOverlay,
-  DialogTrigger,
-  DialogClose,
   DialogContent,
   DialogHeader,
   DialogFooter,
