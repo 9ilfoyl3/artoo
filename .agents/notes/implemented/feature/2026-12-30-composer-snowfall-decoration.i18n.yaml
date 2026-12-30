@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/feature/2026-12-30-composer-snowfall-decoration.md .agents/notes/implemented/feature/2026-12-30-composer-snowfall-decoration.zh.md
+2026-12-30-composer-snowfall-decoration.md: 11d076539f79b6111b6dfd6a397db39908a3aa41
+2026-12-30-composer-snowfall-decoration.zh.md: eea446b303b7161c48cf9af2290191b367a8a5ac
