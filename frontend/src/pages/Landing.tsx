@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Github,
-  Star,
   ArrowRight,
   Workflow,
 } from 'lucide-react'
@@ -13,6 +11,7 @@ import AgentDemo from '@/components/reactbits/AgentDemo'
 import StarBorder from '@/components/reactbits/StarBorder'
 import GradientText from '@/components/reactbits/GradientText'
 import MagicBento, { type BentoCardData } from '@/components/reactbits/MagicBento'
+import SiteNav from '@/components/SiteNav'
 
 // GitHub 仓库地址（按需替换为真实仓库）
 const GITHUB_URL = 'https://github.com/9ilfoyl3/artoo'
@@ -77,58 +76,10 @@ const HERO_PHRASES = [
   '沉淀团队知识',
 ]
 
-// 顶部导航
-function Nav({ stars }: { stars: number | null }) {
-  return (
-    <nav className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-white/2 backdrop-blur-xs">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-        <div className="flex items-center gap-2">
-          <span className="font-serif text-xl font-semibold tracking-tight text-white">Artoo</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <StarBorder
-            as="a"
-            href={GITHUB_URL}
-            target="_blank"
-            rel="noreferrer"
-            color="#65bd43"
-            speed="5s"
-            className="star-border-compact"
-          >
-            <span className="flex items-center gap-2 text-sm font-medium">
-              <Github className="h-4 w-4" />
-              Star on GitHub
-              {stars !== null && (
-                <span className="ml-1 flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-xs">
-                  <Star className="h-3 w-3 fill-current text-yellow-400" />
-                  {stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : stars}
-                </span>
-              )}
-            </span>
-          </StarBorder>
-        </div>
-      </div>
-    </nav>
-  )
-}
-
 export default function Landing() {
-  const [stars, setStars] = useState<number | null>(null)
-
-  // 拉取 GitHub Star 数（失败则静默忽略）
-  useEffect(() => {
-    const repo = GITHUB_URL.replace('https://github.com/', '')
-    fetch(`https://api.github.com/repos/${repo}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d && typeof d.stargazers_count === 'number') setStars(d.stargazers_count)
-      })
-      .catch(() => {})
-  }, [])
-
   return (
     <div className="relative min-h-screen overflow-x-hidden bg-[#070708] text-white">
-      <Nav stars={stars} />
+      <SiteNav className="absolute inset-x-0 top-0" />
 
       {/* Hero 区 */}
       <section className="relative flex min-h-screen items-center justify-center overflow-hidden px-6">

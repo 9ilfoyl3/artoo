@@ -23,6 +23,7 @@ import Users from './pages/Users'
 import AuditLogs from './pages/AuditLogs'
 import Invitations from './pages/Invitations'
 import InviteAccept from './pages/InviteAccept'
+import Docs from './pages/Docs'
 import { useAuth } from './lib/auth-context'
 
 // 路由守卫：未登录跳登录页；强制改密时跳改密页（仅放行改密页本身）。
@@ -63,6 +64,8 @@ function App() {
     <Routes>
       <Route path="/" element={<RootEntry />} />
       <Route path="/landing" element={<Landing />} />
+      <Route path="/docs" element={<Docs />} />
+      <Route path="/docs/:slug" element={<Docs />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/change-password" element={<ChangePassword />} />
