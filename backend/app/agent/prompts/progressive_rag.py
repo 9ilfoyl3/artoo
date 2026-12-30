@@ -314,7 +314,8 @@ def build_system_prompt_sections(
             "## Skills loaded on demand\n"
             f"{skills_section}\n\n"
             "When a skill matches the task, load it with `read_skill`, then follow its "
-            "instructions. Ignore unrelated skills."
+            "instructions. Ignore unrelated skills. Users may force a skill with "
+            "`/skill:<name> <request>`; a forced skill arrives already loaded."
         )
     sections["web_search"] = f"## Web search\n{'Enabled.' if web_on else 'Disabled.'}"
     if runtime_clock:

@@ -1,69 +1,134 @@
-"""Skill 文件加载器 - 解析 SKILL.md 文件"""
+"""Agent Skills package loader for filesystem-backed skills."""
 
+import mimetypes
+import os
 from dataclasses import dataclass
+from typing import Any
 
-import yaml
+from app.agent.skills.standard import package_hash, parse_skill_markdown, render_skill_markdown
+
+MAX_RESOURCE_BYTES = 10 * 1024 * 1024
+MAX_PACKAGE_BYTES = 20 * 1024 * 1024
+_IGNORED_DIRECTORIES = {".git", ".svn", "node_modules", "__pycache__"}
+
+
+@dataclass
+class SkillResource:
+    """A supporting file inside a skill package."""
+
+    path: str
+    size: int
+    executable: bool = False
+    content_type: str = "application/octet-stream"
+    content: bytes | None = None
 
 
 @dataclass
 class Skill:
-    """完整技能数据（Level 2 - 包含指令内容）"""
+    """A loaded skill with its model-facing and package metadata."""
 
     name: str
     description: str
     instructions: str
     base_path: str
+    display_name: str = ""
+    resources: list[SkillResource] | None = None
+    manifest: dict[str, Any] | None = None
+    disable_model_invocation: bool = False
+    source: str = "file"
+    package_id: str | None = None
+    package_hash: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.display_name:
+            self.display_name = self.name
+        if self.resources is None:
+            self.resources = []
+        if self.manifest is None:
+            self.manifest = {}
+
+    def render_markdown(self) -> str:
+        return render_skill_markdown(
+            slug=self.name,
+            description=self.description,
+            instructions=self.instructions,
+            manifest=self.manifest,
+            disable_model_invocation=self.disable_model_invocation,
+        )
 
 
-def load_skill_file(path: str) -> Skill:
-    """解析 SKILL.md 文件，提取 YAML frontmatter 和 body 指令内容
+def _resource_content_type(path: str, content: bytes) -> str:
+    guessed, _ = mimetypes.guess_type(path)
+    if guessed:
+        return guessed
+    if content.startswith(b"#!"):
+        return "text/x-shellscript"
+    return "application/octet-stream"
 
-    SKILL.md 格式：
-    ---
-    name: skill-name
-    description: 技能描述
-    ---
 
-    # 指令内容（Markdown body）
-    ...
-    """
+def _load_resources(base_path: str) -> list[SkillResource]:
+    resources: list[SkillResource] = []
+    total = 0
+    for root, directories, files in os.walk(base_path, followlinks=False):
+        directories[:] = [
+            name
+            for name in directories
+            if name not in _IGNORED_DIRECTORIES and not name.startswith(".")
+        ]
+        for filename in sorted(files):
+            if filename.startswith("."):
+                continue
+            absolute = os.path.join(root, filename)
+            relative = os.path.relpath(absolute, base_path).replace(os.sep, "/")
+            if relative == "SKILL.md" or os.path.islink(absolute):
+                continue
+            size = os.path.getsize(absolute)
+            if size > MAX_RESOURCE_BYTES:
+                raise ValueError(f"技能资源超过单文件上限: {relative}")
+            total += size
+            if total > MAX_PACKAGE_BYTES:
+                raise ValueError("技能资源包超过总大小上限")
+            with open(absolute, "rb") as resource_file:
+                content = resource_file.read()
+            resources.append(
+                SkillResource(
+                    path=relative,
+                    size=len(content),
+                    executable=bool(os.stat(absolute).st_mode & 0o111),
+                    content_type=_resource_content_type(relative, content),
+                    content=content,
+                )
+            )
+    return resources
+
+
+def load_skill_file(path: str, *, include_resources: bool = True) -> Skill:
+    """Load a standard `SKILL.md` and optional sibling resources."""
     with open(path, "r", encoding="utf-8") as f:
         content = f.read()
-
-    # 解析 YAML frontmatter
-    stripped = content.strip()
-    if not stripped.startswith("---"):
-        raise ValueError(f"SKILL.md 必须以 YAML frontmatter (---) 开头: {path}")
-
-    # 找到第二个 --- 分隔符
-    second_marker = stripped.find("---", 3)
-    if second_marker == -1:
-        raise ValueError(f"SKILL.md frontmatter 未正确关闭 (缺少第二个 ---): {path}")
-
-    frontmatter_str = stripped[3:second_marker].strip()
-    body = stripped[second_marker + 3:].strip()
-
-    # 解析 YAML
-    frontmatter = yaml.safe_load(frontmatter_str)
-    if not isinstance(frontmatter, dict):
-        raise ValueError(f"SKILL.md frontmatter 必须是有效的 YAML 映射: {path}")
-
-    name = frontmatter.get("name", "")
-    description = frontmatter.get("description", "")
-
-    if not name:
-        raise ValueError(f"SKILL.md frontmatter 缺少 name 字段: {path}")
-    if not description:
-        raise ValueError(f"SKILL.md frontmatter 缺少 description 字段: {path}")
-
-    # 从路径推断 base_path（SKILL.md 所在目录）
-    import os
-
     base_path = os.path.dirname(os.path.abspath(path))
+    parsed = parse_skill_markdown(content)
+    resources = _load_resources(base_path) if include_resources else []
+    rendered = render_skill_markdown(
+        slug=parsed.slug,
+        description=parsed.description,
+        instructions=parsed.instructions,
+        manifest=parsed.manifest,
+        disable_model_invocation=parsed.disable_model_invocation,
+    )
 
     return Skill(
-        name=name,
-        description=description,
-        instructions=body,
+        name=parsed.slug,
+        description=parsed.description,
+        instructions=parsed.instructions,
         base_path=base_path,
+        display_name=parsed.display_name,
+        resources=resources,
+        manifest=parsed.manifest,
+        disable_model_invocation=parsed.disable_model_invocation,
+        source="file",
+        package_hash=package_hash(
+            rendered,
+            [(resource.path, resource.content or b"") for resource in resources],
+        ),
     )

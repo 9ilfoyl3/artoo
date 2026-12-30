@@ -107,6 +107,7 @@ def _migration_statements() -> list[str]:
         "ALTER TABLE chat_messages ADD COLUMN attachments JSON",
         # 对话消息表新增反馈字段：用户对 AI 回答的点赞/踩（chat-message-actions，保留供 agent 优化）
         "ALTER TABLE chat_messages ADD COLUMN feedback VARCHAR(10)",
+        "ALTER TABLE chat_messages ADD COLUMN model_content TEXT",
         # 会话表新增归属用户列：会话/消息为个人对话历史，须按 owner 收敛（per-user 隔离）。
         # 已存在的历史会话 owner_user_id 留空（NULL），将不再出现在任何用户的列表中
         # （无主会话对所有人不可见），避免修复前的跨用户泄露在旧数据上残留。
@@ -199,6 +200,15 @@ def _migration_statements() -> list[str]:
         "ALTER TABLE session_files ADD COLUMN progress INTEGER DEFAULT 0",
         "ALTER TABLE session_files ADD COLUMN progress_message VARCHAR",
         "ALTER TABLE session_files ADD COLUMN error_message TEXT",
+        # ===== standard-agent-skills：标准技能标识、调用策略与来源 =====
+        "ALTER TABLE custom_skills ADD COLUMN slug VARCHAR(64)",
+        "ALTER TABLE custom_skills ADD COLUMN disable_model_invocation BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE custom_skills ADD COLUMN source_url VARCHAR",
+        "ALTER TABLE custom_skills ADD COLUMN package_hash VARCHAR(64)",
+        "ALTER TABLE custom_skills ADD COLUMN manifest JSON",
+        "ALTER TABLE custom_skills ALTER COLUMN description TYPE TEXT",
+        "UPDATE custom_skills SET slug = LEFT('legacy-skill-' || REPLACE(id, '-', ''), 64) WHERE slug IS NULL OR slug = ''",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_custom_skills_owner_slug ON custom_skills (owner_user_id, slug)",
         # ===== utc-timezone-fix：时间列统一为 timestamptz（带时区，内部存 UTC）=====
         # 根因：旧列为 TIMESTAMP WITHOUT TIME ZONE（naive），应用层混用 func.now()（容器
         # 本地东八区）/ datetime.utcnow() / datetime.now()，序列化无时区后缀，前端按浏览器

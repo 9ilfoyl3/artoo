@@ -104,6 +104,7 @@ backend/tests/*
 !backend/tests/test_upload_transaction_boundaries.py
 !backend/tests/test_doc_loader.py
 !backend/tests/test_llm_stream_idle_watchdog.py
+!backend/tests/test_standard_skill_runtime.py
 
 # E2E 调试脚本
 backend/_e2e_*.py

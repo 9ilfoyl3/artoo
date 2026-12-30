@@ -123,7 +123,7 @@ Artoo 以 ReAct Agent 为核心，让大模型自主编排关键词检索、语�
 | ASR 服务 | OpenAI 兼容语音识别（/v1/audio/transcriptions），音频文件自动转写入库，多 Provider + 默认 + Fallback 自动切换 |
 | 向量数据库 | Milvus 2.5+（稠密 + 稀疏 + BM25 向量） |
 | MCP | 对外暴露知识库能力（MCP Server），对内接入远程 MCP 工具（服务发现 + 自动注册） |
-| 技能 Skills | Progressive Disclosure 渐进式加载，按需读取 SKILL.md 完整指令 |
+| 技能 Skills | Agent Skills 标准包（`SKILL.md` + 引用/资产/脚本），渐进式加载，支持 `/skill:<name>` 强制调用、个人自定义与链接导入/标准 ZIP 导出 |
 
 **平台能力**
 

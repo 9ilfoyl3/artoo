@@ -188,7 +188,7 @@ export function PromptInput({
   const [dismissedAt, setDismissedAt] = useState(-1);
   const baseId = useId();
   const slash = commands.length
-    ? /(?:^|\s)\/([\w-]*)$/.exec(currentValue.slice(0, caret))
+    ? /(?:^|\s)\/([\w:-]*)$/.exec(currentValue.slice(0, caret))
     : null;
   const query = slash ? slash[1].toLowerCase() : "";
   const slashAt = slash ? caret - slash[1].length - 1 : -1;

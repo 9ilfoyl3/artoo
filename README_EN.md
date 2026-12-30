@@ -122,7 +122,7 @@ Fully modular from parsing, vectorization, and retrieval to LLM inference — ev
 | ASR | OpenAI-compatible speech recognition (/v1/audio/transcriptions); audio files auto-transcribed and indexed, multi-provider with default + fallback auto-switching |
 | Vector DB | Milvus 2.5+ (dense + sparse + BM25 vectors) |
 | MCP | Exposes KB capabilities (MCP Server) and integrates remote MCP tools (discovery + auto-registration) |
-| Skills | Progressive Disclosure loading — read full SKILL.md instructions on demand |
+| Skills | Agent Skills packages (`SKILL.md` plus references, assets, and scripts), progressive loading, explicit `/skill:<name>` invocation, personal authoring, and link import / standard ZIP export |
 
 **Platform**
 

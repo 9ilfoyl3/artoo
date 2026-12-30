@@ -34,6 +34,7 @@ from app.agent.tools.list_documents import ListDocumentsTool
 from app.agent.tools.read_document import ReadDocumentTool
 from app.agent.tools.read_attachment import ReadAttachmentTool
 from app.agent.tools.read_skill import ReadSkillTool
+from app.agent.tools.read_skill_file import ReadSkillFileTool
 from app.agent.tools.search_knowledge import SearchKnowledgeTool, SearchTarget
 from app.agent.tools.todo import TodoWriteTool
 from app.agent.tools.web_search import WebSearchTool
@@ -45,6 +46,12 @@ from app.artifacts.service import ArtifactService
 from app.agent.tools.registry import ToolRegistry
 from app.agent.tools.mcp_client import get_mcp_tools
 from app.agent.skills import SkillManager, default_skill_dirs
+from app.agent.skills.invocation import (
+    SkillInvocationError,
+    expand_skill_invocation,
+    parse_skill_invocation,
+)
+from app.agent.skills.materialize import materialize_skill_in_sandbox
 from app.api.skills import load_user_custom_skills
 from app.agent.prompts.progressive_rag import render_system_prompt
 from app.agent.prompts.runtime_context import render_runtime_context
@@ -250,7 +257,10 @@ async def _load_session_history(session_id: str) -> list[dict]:
             agent_steps = getattr(m, "agent_steps", None)
             history.extend(_reconstruct_assistant_turn(m.content or "", agent_steps))
         else:
-            history.append({"role": m.role, "content": m.content})
+            history.append({
+                "role": m.role,
+                "content": getattr(m, "model_content", None) or m.content,
+            })
 
     return history
 
@@ -347,7 +357,7 @@ def _reconstruct_assistant_turn(content: str, agent_steps: list | None) -> list[
     return msgs
 
 
-async def _save_message(session_id: str, role: str, content: str, references: list | None = None, agent_steps: list | None = None, kb_id: str | None = None, kb_ids: list | None = None, tenant_id: str | None = None, attachments: list | None = None) -> str:
+async def _save_message(session_id: str, role: str, content: str, references: list | None = None, agent_steps: list | None = None, kb_id: str | None = None, kb_ids: list | None = None, tenant_id: str | None = None, attachments: list | None = None, model_content: str | None = None) -> str:
     """保存一条消息到会话，返回新消息的 ID。
 
     tenant_id 由调用方在请求处理期间从 IdentityContext 取好后传入（后台任务在响应返回后
@@ -362,6 +372,7 @@ async def _save_message(session_id: str, role: str, content: str, references: li
         session_id=session_id,
         role=role,
         content=content,
+        model_content=model_content,
         references=references,
         agent_steps=agent_steps,
         attachments=attachments,
@@ -388,6 +399,7 @@ async def _persist_user_message_and_seed_title(
     kb_ids: list | None = None,
     tenant_id: str | None = None,
     attachments: list | None = None,
+    model_content: str | None = None,
 ) -> bool:
     """发起对话即入库：保存用户消息，并在首轮用问题文本播种会话标题。
 
@@ -411,6 +423,7 @@ async def _persist_user_message_and_seed_title(
                 session_id=session_id,
                 role="user",
                 content=user_query,
+                model_content=model_content,
                 attachments=attachments,
                 kb_id=kb_id,
                 kb_ids=kb_ids,
@@ -1316,9 +1329,22 @@ async def _build_agent_runtime(
         allowed_skills=preset_allowed_skills,
         extra_skills=custom_skills or None,
     )
-    skill_metadata = skill_manager.get_all_metadata() if _tool_enabled("read_skill") else []
+    all_skill_metadata = skill_manager.get_all_metadata(include_manual_only=True)
+    skill_metadata = (
+        [
+            item
+            for item in all_skill_metadata
+            if not item.disable_model_invocation
+        ]
+        if _tool_enabled("read_skill")
+        else []
+    )
     if skill_metadata:
-        tool_registry.register(ReadSkillTool(skill_manager))
+        tool_registry.register(ReadSkillTool(skill_manager, sandbox_client))
+    if _tool_enabled("read_skill") and any(
+        item.resource_count for item in all_skill_metadata
+    ):
+        tool_registry.register(ReadSkillFileTool(skill_manager))
 
     # 外部 MCP 工具：发现 DB 中启用的 MCP server 工具。
     # 与内置工具 default-on 不同，外部工具 **default-off** —— 必须显式出现在预设
@@ -1511,6 +1537,7 @@ async def _stream_response(
     multi_kb_requested: bool = False,
     owner_user_id: str | None = None,
     caller_ctx: ToolContext | None = None,
+    execution_query: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """生成 SSE 流式响应，包含 Agent 进度事件
 
@@ -1529,6 +1556,7 @@ async def _stream_response(
         skip_retrieval: 查询理解判定为闲聊/纯历史追问时为 True，跳过检索直接作答。
     """
     completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    execution_query = execution_query or query
     preset_cfg = preset_cfg or {}
     if retrieval_query is None:
         retrieval_query = query
@@ -1554,6 +1582,7 @@ async def _stream_response(
             is_first_round = await _persist_user_message_and_seed_title(
                 session_id, query, kb_id=kb_id, kb_ids=kb_ids,
                 tenant_id=tenant_id, attachments=attachments,
+                model_content=execution_query if execution_query != query else None,
             )
         except Exception as e:
             logger.warning("入库用户消息失败: %s", e)
@@ -1593,7 +1622,7 @@ async def _stream_response(
         # 启动 Agent 执行任务
         agent_start_time = time.time()
         agent_task = asyncio.create_task(
-            engine.execute(session_id or "", query, llm_context=llm_context)
+            engine.execute(session_id or "", execution_query, llm_context=llm_context)
         )
 
         # 从 event_queue 读取事件并转换为 SSE JSON。
@@ -1945,6 +1974,47 @@ async def chat_completions(
     # 确定检索模式：显式 retrieval_mode > 预设的 agent_mode > 默认 agent
     # 预设统一承载"快速问答(hybrid 单轮) / 智能推理(agent 多步)"的模式选择
     mode = request.retrieval_mode or preset_cfg.get("agent_mode") or "agent"
+    execution_query = user_query
+    try:
+        skill_invocation = parse_skill_invocation(user_query)
+    except SkillInvocationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if skill_invocation is not None:
+        forced_manager = SkillManager(
+            skill_dirs=default_skill_dirs(),
+            allowed_skills=preset_cfg.get("allowed_skills"),
+            extra_skills=await load_user_custom_skills(identity.acting_subject_id),
+        )
+        try:
+            forced_skill = forced_manager.load_skill(skill_invocation.slug)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        sandbox_root = None
+        if (
+            get_settings().sandbox_enabled
+            and request.session_id
+            and tenant_id
+            and identity.acting_subject_id
+        ):
+            try:
+                sandbox_root = await materialize_skill_in_sandbox(
+                    forced_skill,
+                    client=SandboxClient(),
+                    tenant_id=tenant_id,
+                    owner_id=identity.acting_subject_id,
+                    session_id=request.session_id,
+                )
+            except Exception as exc:  # noqa: BLE001 - explicit invocation cannot run without its files
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"技能文件投影到 sandbox 失败：{exc}",
+                ) from exc
+        execution_query = expand_skill_invocation(
+            forced_skill,
+            skill_invocation,
+            sandbox_root=sandbox_root,
+        )
+        mode = "agent"
 
     # Start owner-level AIO provisioning before the first LLM round. The first
     # bash tool call then waits on the same warm operation only if it is still
@@ -2024,7 +2094,7 @@ async def chat_completions(
             [a.model_dump() for a in request.attachments] if request.attachments else None
         )
         return EventSourceResponse(
-            _stream_response(request, user_query, request.knowledge_base_id, mode, llm, stream_enabled, max_context_tokens, thinking_enabled, expr=expr, kb_ids=stream_kb_ids, history=history, session_id=request.session_id, preset_cfg=preset_cfg, tenant_id=tenant_id, retrieval_query=retrieval_query, skip_retrieval=skip_retrieval, timezone_name=request.timezone_name, attachments=attachments_data, requested_kb_ids=requested_kb_ids, session_has_files=session_has_files, multi_kb_requested=bool(request.kb_ids), owner_user_id=identity.acting_subject_id, caller_ctx=caller_ctx),
+            _stream_response(request, user_query, request.knowledge_base_id, mode, llm, stream_enabled, max_context_tokens, thinking_enabled, expr=expr, kb_ids=stream_kb_ids, history=history, session_id=request.session_id, preset_cfg=preset_cfg, tenant_id=tenant_id, retrieval_query=retrieval_query, skip_retrieval=skip_retrieval, timezone_name=request.timezone_name, attachments=attachments_data, requested_kb_ids=requested_kb_ids, session_has_files=session_has_files, multi_kb_requested=bool(request.kb_ids), owner_user_id=identity.acting_subject_id, caller_ctx=caller_ctx, execution_query=execution_query),
             media_type="text/event-stream",
         )
 
@@ -2051,6 +2121,9 @@ async def chat_completions(
                 request.session_id, user_query, kb_id=request.knowledge_base_id,
                 kb_ids=nonstream_msg_kb_ids, tenant_id=tenant_id,
                 attachments=nonstream_attachments,
+                model_content=(
+                    execution_query if execution_query != user_query else None
+                ),
             )
         except Exception as e:
             logger.warning("入库用户消息失败: %s", e)
@@ -2060,7 +2133,7 @@ async def chat_completions(
     # 始终走 AGENT（含会话源由 session_has_files 决定），不再因会话文件降级（Property 2）。
     if route == Route.AGENT:
         answer, chunks, degraded, agent_steps, failed_source_ids = await _run_agent_nonstream(
-            user_query, list(requested_kb_ids), llm, preset_cfg,
+            execution_query, list(requested_kb_ids), llm, preset_cfg,
             max_context_tokens, thinking_enabled, tenant_id, request.session_id, history,
             timezone_name=request.timezone_name,
             include_session_source=session_has_files,

@@ -1,124 +1,305 @@
-"""用户自定义技能（Agent Skills）管理接口。
-
-每个用户维护自己的技能（per-user，对齐 ChatSession / AgentPreset 的归属模式）：
-- tenant_id：所属租户（方案 B loader criteria 兜底过滤）。
-- owner_user_id：创建者（acting_subject_id）。技能是个人资产，仅本人可见可改可用。
-
-预置技能（preloaded/*/SKILL.md）走文件、全局只读，不入此表，也不在本 API 暴露增删改；
-对话时由 SkillManager 把「文件预置技能 + 当前用户自定义技能」合并后提供给 Agent。
-"""
+"""User-owned Agent Skills management and package import/export."""
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
 import uuid
+import zipfile
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import select
 
+from app.agent.skills import SkillManager, default_skill_dirs
+from app.agent.skills.importer import (
+    ImportedSkillPackage,
+    SkillImportConflictError,
+    SkillImportError,
+    download_skill_package,
+    extract_skill_source,
+    preview_skill_source,
+)
+from app.agent.skills.loader import SkillResource
+from app.agent.skills.repository import (
+    load_user_custom_skills,
+    skill_slug_for_row,
+)
+from app.agent.skills.standard import (
+    SkillFormatError,
+    package_hash,
+    render_skill_markdown,
+    validate_skill_description,
+    validate_skill_slug,
+)
 from app.api.deps import require_member
+from app.api.agent_config import get_effective_preset_config
 from app.auth.identity import IdentityContext
-from app.schema.db import CustomSkill
+from app.schema.db import CustomSkill, CustomSkillFile
 from app.storage.database import async_session
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/skills", tags=["Skills"])
 
-# 技能名称约束：read_skill 工具按 name 加载，故需简洁且无歧义。
-_NAME_MAX = 100
-_DESC_MAX = 500
-_INSTRUCTIONS_MAX = 20000
-
-# 保留词：避免技能名与内部工具 / 平台预置技能 / 系统概念冲突（对齐 WeKnora 约束）。
-_RESERVED_NAMES = {
-    "system", "default", "internal", "core", "base", "root", "admin",
-    "final_answer", "thinking", "read_skill", "read_attachment",
-    "search_knowledge", "list_documents", "read_document", "todo_write",
-    "web_search",
+_DISPLAY_NAME_MAX = 100
+_INSTRUCTIONS_MAX = 200_000
+_RESERVED_SLUGS = {
+    "system",
+    "default",
+    "internal",
+    "core",
+    "base",
+    "root",
+    "admin",
+    "read-skill",
+    "read-skill-file",
+    "read-attachment",
+    "search-knowledge",
+    "list-documents",
+    "read-document",
+    "todo-write",
+    "web-search",
 }
 
-# 名称字符集：汉字 / 英文字母 / 数字 / 空格 / 连字符 / 下划线（与 WeKnora 一致，禁特殊符号）。
-_NAME_PATTERN = re.compile(r"^[\u4e00-\u9fa5A-Za-z0-9 _-]+$")
+
+class SkillResourceResponse(BaseModel):
+    path: str
+    size: int
+    executable: bool
+    content_type: str
+
+
+class AvailableSkillResponse(BaseModel):
+    slug: str
+    name: str
+    description: str
+    source: str
+    disable_model_invocation: bool
+    resource_count: int
 
 
 class CustomSkillCreate(BaseModel):
-    """创建自定义技能请求。"""
     name: str
+    slug: str | None = None
     description: str
     instructions: str
     enabled: bool = True
+    disable_model_invocation: bool = False
+    manifest: dict = Field(default_factory=dict)
 
 
 class CustomSkillUpdate(BaseModel):
-    """更新自定义技能请求（部分更新）。"""
     name: str | None = None
+    slug: str | None = None
     description: str | None = None
     instructions: str | None = None
     enabled: bool | None = None
+    disable_model_invocation: bool | None = None
+    manifest: dict | None = None
 
 
 class SkillGenerateRequest(BaseModel):
-    """AI 生成技能请求：用户用一句话描述想要的技能。"""
     instruction: str
 
 
-class CustomSkillResponse(BaseModel):
-    """自定义技能响应。"""
-    model_config = {"from_attributes": True}
+class SkillImportRequest(BaseModel):
+    url: str
+    entry_path: str | None = None
+    enabled: bool = False
 
+
+class SkillImportPreviewRequest(BaseModel):
+    url: str
+
+
+class SkillImportPreviewItem(BaseModel):
+    path: str
+    slug: str | None
+    name: str | None
+    description: str | None
+    valid: bool
+    error: str | None
+    resource_count: int
+    disable_model_invocation: bool
+
+
+class SkillImportPreviewResponse(BaseModel):
+    source_url: str
+    resolved_url: str
+    archive_sha256: str
+    items: list[SkillImportPreviewItem]
+
+
+class SkillImportBatchRequest(BaseModel):
+    url: str
+    paths: list[str] = Field(min_length=1)
+    archive_sha256: str | None = None
+    enabled: bool = False
+
+
+class CustomSkillResponse(BaseModel):
     id: str
     name: str
+    slug: str
     description: str
     instructions: str
     enabled: bool
+    disable_model_invocation: bool
+    source_url: str | None
+    package_hash: str | None
+    manifest: dict
+    resources: list[SkillResourceResponse]
     created_at: str
     updated_at: str
 
 
-def _to_response(skill: CustomSkill) -> CustomSkillResponse:
+class SkillImportBatchItem(BaseModel):
+    path: str
+    status: str
+    slug: str | None
+    name: str | None
+    error: str | None
+    skill: CustomSkillResponse | None = None
+
+
+class SkillImportBatchResponse(BaseModel):
+    imported: int
+    skipped: int
+    failed: int
+    archive_sha256: str
+    items: list[SkillImportBatchItem]
+
+
+def _derived_slug(name: str) -> str:
+    candidate = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if candidate and len(candidate) <= 64:
+        try:
+            return validate_skill_slug(candidate)
+        except SkillFormatError:
+            pass
+    return f"custom-{uuid.uuid4().hex[:8]}"
+
+
+def _manifest_with_display_name(manifest: dict | None, name: str) -> dict:
+    value = dict(manifest or {})
+    metadata = value.get("metadata")
+    metadata = dict(metadata) if isinstance(metadata, dict) else {}
+    metadata["display-name"] = name
+    value["metadata"] = metadata
+    return value
+
+
+def _rendered_markdown(
+    *,
+    row: CustomSkill,
+    resources: list[tuple[str, bytes]],
+) -> str:
+    return render_skill_markdown(
+        slug=skill_slug_for_row(row),
+        description=row.description,
+        instructions=row.instructions,
+        manifest=_manifest_with_display_name(row.manifest, row.name),
+        disable_model_invocation=row.disable_model_invocation,
+    )
+
+
+def _to_response(
+    skill: CustomSkill,
+    resources: list[CustomSkillFile] | list[SkillResource] | None = None,
+) -> CustomSkillResponse:
+    resource_items = resources or []
     return CustomSkillResponse(
         id=skill.id,
         name=skill.name,
+        slug=skill_slug_for_row(skill),
         description=skill.description,
         instructions=skill.instructions,
         enabled=skill.enabled,
+        disable_model_invocation=skill.disable_model_invocation,
+        source_url=skill.source_url,
+        package_hash=skill.package_hash,
+        manifest=skill.manifest or {},
+        resources=[
+            SkillResourceResponse(
+                path=item.path,
+                size=item.size,
+                executable=item.executable,
+                content_type=item.content_type,
+            )
+            for item in resource_items
+        ],
         created_at=skill.created_at.isoformat() if skill.created_at else "",
         updated_at=skill.updated_at.isoformat() if skill.updated_at else "",
     )
 
 
-def _validate(name: str, description: str, instructions: str) -> None:
-    """字段校验，不通过抛 422。"""
-    if not name or not name.strip():
-        raise HTTPException(status_code=422, detail="技能名称不能为空")
-    name = name.strip()
-    if len(name) > _NAME_MAX:
-        raise HTTPException(status_code=422, detail=f"技能名称过长，最大 {_NAME_MAX} 字符")
-    if not _NAME_PATTERN.match(name):
+def _validate(
+    *,
+    name: str,
+    slug: str,
+    description: str,
+    instructions: str,
+) -> None:
+    display_name = (name or "").strip()
+    if not display_name:
+        raise HTTPException(status_code=422, detail="技能显示名称不能为空")
+    if len(display_name) > _DISPLAY_NAME_MAX:
         raise HTTPException(
             status_code=422,
-            detail="技能名称只能包含汉字、英文字母、数字、空格、连字符或下划线",
+            detail=f"技能显示名称不能超过 {_DISPLAY_NAME_MAX} 个字符",
         )
-    if name.lower() in _RESERVED_NAMES:
-        raise HTTPException(status_code=422, detail=f"「{name}」是保留名称，请换一个")
-    if not description or not description.strip():
-        raise HTTPException(status_code=422, detail="技能描述不能为空")
-    if len(description) > _DESC_MAX:
-        raise HTTPException(status_code=422, detail=f"技能描述过长，最大 {_DESC_MAX} 字符")
-    if not instructions or not instructions.strip():
+    try:
+        validate_skill_slug(slug)
+        validate_skill_description(description)
+    except SkillFormatError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if slug in _RESERVED_SLUGS:
+        raise HTTPException(status_code=422, detail=f"「{slug}」是保留名称")
+    body = (instructions or "").strip()
+    if not body:
         raise HTTPException(status_code=422, detail="技能指令内容不能为空")
-    if len(instructions) > _INSTRUCTIONS_MAX:
-        raise HTTPException(status_code=422, detail=f"指令内容过长，最大 {_INSTRUCTIONS_MAX} 字符")
+    if len(body) > _INSTRUCTIONS_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail=f"技能指令不能超过 {_INSTRUCTIONS_MAX} 个字符",
+        )
+
+
+async def _ensure_slug_available(
+    session,
+    *,
+    owner_user_id: str,
+    slug: str,
+    exclude_id: str | None = None,
+) -> None:
+    builtin_manager = SkillManager(skill_dirs=default_skill_dirs())
+    builtin_names = {
+        item.name
+        for item in builtin_manager.get_all_metadata(include_manual_only=True)
+    }
+    if slug in builtin_names:
+        raise HTTPException(status_code=409, detail="技能标识与平台内置技能冲突")
+    query = select(CustomSkill).where(
+        CustomSkill.owner_user_id == owner_user_id,
+        CustomSkill.slug == slug,
+    )
+    if exclude_id:
+        query = query.where(CustomSkill.id != exclude_id)
+    if (await session.execute(query)).scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="已存在同名技能标识")
 
 
 async def _get_owned_or_404(
-    session, skill_id: str, identity: IdentityContext
+    session,
+    skill_id: str,
+    identity: IdentityContext,
 ) -> CustomSkill:
-    """按 id 取技能并校验归属本人，否则 404（存在性非泄露）。"""
     result = await session.execute(select(CustomSkill).where(CustomSkill.id == skill_id))
     skill = result.scalar_one_or_none()
     subject = identity.acting_subject_id
@@ -127,35 +308,74 @@ async def _get_owned_or_404(
     return skill
 
 
-async def load_user_custom_skills(owner_user_id: str | None):
-    """加载某用户启用的自定义技能，返回 Skill 列表（供 SkillManager extra_skills 注入）。
-
-    owner_user_id 为 None（机器身份等无自然人主体）时返回空列表——技能是个人资产。
-    在 chat 链路构建 Agent 时调用，与文件预置技能合并。
-    """
-    from app.agent.skills.loader import Skill
-
-    if not owner_user_id:
-        return []
-
-    async with async_session() as session:
-        result = await session.execute(
-            select(CustomSkill).where(
-                CustomSkill.owner_user_id == owner_user_id,
-                CustomSkill.enabled == True,  # noqa: E712
+async def _resource_rows(session, skill_id: str) -> list[CustomSkillFile]:
+    return list(
+        (
+            await session.execute(
+                select(CustomSkillFile)
+                .where(CustomSkillFile.skill_id == skill_id)
+                .order_by(CustomSkillFile.path.asc())
             )
-        )
-        rows = result.scalars().all()
+        ).scalars().all()
+    )
 
-    return [
-        Skill(
-            name=r.name,
-            description=r.description,
-            instructions=r.instructions,
-            base_path="",  # DB 技能无文件目录
+
+async def _save_imported_package(
+    package: ImportedSkillPackage,
+    *,
+    source_url: str,
+    identity: IdentityContext,
+    subject: str,
+    enabled: bool,
+) -> CustomSkillResponse:
+    metadata = package.metadata
+    _validate(
+        name=metadata.display_name,
+        slug=metadata.slug,
+        description=metadata.description,
+        instructions=metadata.instructions,
+    )
+    manifest = _manifest_with_display_name(
+        metadata.manifest,
+        metadata.display_name,
+    )
+    async with async_session() as session:
+        await _ensure_slug_available(
+            session,
+            owner_user_id=subject,
+            slug=metadata.slug,
         )
-        for r in rows
-    ]
+        skill = CustomSkill(
+            id=str(uuid.uuid4()),
+            owner_user_id=subject,
+            tenant_id=identity.tenant_id,
+            name=metadata.display_name,
+            slug=metadata.slug,
+            description=metadata.description,
+            instructions=metadata.instructions,
+            enabled=enabled,
+            disable_model_invocation=metadata.disable_model_invocation,
+            source_url=source_url,
+            package_hash=package.package_hash,
+            manifest=manifest,
+        )
+        session.add(skill)
+        for resource in package.resources:
+            session.add(
+                CustomSkillFile(
+                    id=str(uuid.uuid4()),
+                    skill_id=skill.id,
+                    tenant_id=identity.tenant_id,
+                    path=resource.path,
+                    content=resource.content or b"",
+                    size=resource.size,
+                    executable=resource.executable,
+                    content_type=resource.content_type,
+                )
+            )
+        await session.commit()
+        await session.refresh(skill)
+        return _to_response(skill, package.resources)
 
 
 @router.post("/generate")
@@ -163,44 +383,26 @@ async def generate_skill(
     data: SkillGenerateRequest,
     _identity: IdentityContext = Depends(require_member()),
 ):
-    """用默认模型把用户的一句话描述生成结构化技能（name + description + instructions）。
-
-    复用 agent_config rewrite-prompt 的范式。产出的 instructions 是技能被加载后 Agent
-    将遵循的完整操作指南，只描述「该技能擅长什么、何时用、按什么步骤做、输出什么」，
-        不复述检索流程 / 工具调用 / 终止条件等底层规则（那些由核心提示词负责）。
-
-    返回 {name, description, instructions} 供前端回填表单，用户确认后再保存。
-    """
     from app.api.chat import _get_llm_for_request
 
     instruction = (data.instruction or "").strip()
     if not instruction:
         raise HTTPException(status_code=400, detail="请描述你想要的技能")
-
     llm, _, _ = await _get_llm_for_request(None)
 
     meta_system = (
-        "你是一名 Agent 技能设计助手，为「知识库问答助手」设计一个可复用的【技能】。"
-        "技能采用渐进式披露：平时只把 name+description 展示给智能体，当用户问题匹配该"
-        "描述时，智能体才加载 instructions 全文并遵循执行。\n\n"
-        "请根据用户的描述，输出一个 JSON 对象，且只输出 JSON（不要任何前言、解释或代码块包裹）：\n"
-        "{\n"
-        '  "name": "技能名称（汉字/英文/数字/空格/连字符/下划线，简洁，≤30字）",\n'
-        '  "description": "一句话说明技能擅长什么、何时触发（如「当用户需要……时使用」），≤200字",\n'
-        '  "instructions": "技能被加载后智能体遵循的完整操作指南，Markdown 格式"\n'
-        "}\n\n"
-        "instructions 写作要求：\n"
-        "1. 聚焦该技能特有的方法论：适用场景、工作步骤、输出格式、注意事项。\n"
-        "2. 智能体唯一的召回工具是 search_knowledge，支持 hybrid / semantic / "
-        "keyword / summary 模式；文档读取使用 read_document。"
-        "可以引用这些工具来编排步骤，但不要复述它们的底层调用规则、引用格式、语言要求"
-        "——这些已由核心提示词负责。\n"
-        "3. 不要编造智能体没有的能力（如执行脚本、联网下载、调用外部 API）。\n"
-        "4. 用与用户描述一致的语言书写（用户用中文则用中文）。\n"
-        "5. name 不得为以下保留词：" + "、".join(sorted(_RESERVED_NAMES)) + "。"
+        "你是一名 Agent 技能设计助手。请把用户描述设计成符合 Agent Skills 规范的技能。"
+        "只输出一个 JSON 对象，不要代码块或解释。\n"
+        '{"slug":"lowercase-hyphen-name",'
+        '"name":"面向用户的简短显示名",'
+        '"description":"说明能力和触发时机，最多 1024 字符",'
+        '"instructions":"Markdown 格式的完整操作指南"}\n'
+        "要求：slug 只含小写字母、数字和单连字符，最多 64 字符；"
+        "description 同时说明做什么以及何时使用；"
+        "instructions 聚焦该技能特有的步骤、约束和输出结构，不假设用户描述之外的工具权限，"
+        "不编造平台不具备的能力，使用与用户描述一致的语言。"
     )
-    meta_user = f"【用户描述】\n{instruction}\n\n请据此设计技能并输出 JSON。"
-
+    meta_user = f"【用户描述】\n{instruction}"
     try:
         raw = await llm.generate(
             [
@@ -209,71 +411,108 @@ async def generate_skill(
             ],
             temperature=0.7,
         )
-    except Exception as e:
+    except Exception as exc:  # noqa: BLE001 - surface provider failure to the editor
         logger.exception("AI 生成技能失败")
-        raise HTTPException(status_code=502, detail=f"AI 生成失败：{e}")
+        raise HTTPException(status_code=502, detail=f"AI 生成失败：{exc}") from exc
 
     parsed = _parse_skill_json(raw or "")
     if parsed is None:
-        raise HTTPException(status_code=502, detail="AI 返回格式异常，请重试或换种描述")
-
-    # 软校验：超长截断而非报错（生成结果供用户编辑确认，不强制拦截）
-    name = parsed.get("name", "").strip()[:_NAME_MAX]
-    description = parsed.get("description", "").strip()[:_DESC_MAX]
-    instructions = parsed.get("instructions", "").strip()[:_INSTRUCTIONS_MAX]
-    if not (name and description and instructions):
+        raise HTTPException(status_code=502, detail="AI 返回格式异常，请重试")
+    name = str(parsed.get("name", "")).strip()[:_DISPLAY_NAME_MAX]
+    raw_slug = str(parsed.get("slug", "")).strip()
+    try:
+        slug = validate_skill_slug(raw_slug)
+    except SkillFormatError:
+        slug = _derived_slug(name)
+    description = str(parsed.get("description", "")).strip()
+    instructions = str(parsed.get("instructions", "")).strip()
+    try:
+        description = validate_skill_description(description)
+    except SkillFormatError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    instructions = instructions[:_INSTRUCTIONS_MAX]
+    if not (name and instructions):
         raise HTTPException(status_code=502, detail="AI 返回内容不完整，请重试")
-
-    return {"name": name, "description": description, "instructions": instructions}
+    return {
+        "name": name,
+        "slug": slug,
+        "description": description,
+        "instructions": instructions,
+    }
 
 
 def _parse_skill_json(raw: str) -> dict | None:
-    """从模型输出中提取技能 JSON。容错处理 ``` 代码块包裹与首尾杂字。"""
     text = raw.strip()
-    # 去掉 ``` / ```json 代码块包裹
     if text.startswith("```"):
         lines = text.split("\n")
-        if lines[0].startswith("```"):
+        if lines and lines[0].startswith("```"):
             lines = lines[1:]
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         text = "\n".join(lines).strip()
-    # 直接解析；失败则截取第一个 { 到最后一个 } 再试
-    for candidate in (text, _slice_braces(text)):
-        if not candidate:
-            continue
+    candidates = [text]
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        candidates.append(text[start : end + 1])
+    for candidate in candidates:
         try:
-            obj = json.loads(candidate)
-            if isinstance(obj, dict):
-                return obj
+            value = json.loads(candidate)
         except (json.JSONDecodeError, ValueError):
             continue
+        if isinstance(value, dict):
+            return value
     return None
-
-
-def _slice_braces(text: str) -> str:
-    """截取首个 '{' 到末个 '}' 的子串（兜底解析）。"""
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        return text[start : end + 1]
-    return ""
 
 
 @router.get("", response_model=list[CustomSkillResponse])
 async def list_skills(identity: IdentityContext = Depends(require_member())):
-    """列出当前用户自己的自定义技能（按创建时间倒序）。"""
     subject = identity.acting_subject_id
     if subject is None:
         return []
     async with async_session() as session:
-        result = await session.execute(
-            select(CustomSkill)
-            .where(CustomSkill.owner_user_id == subject)
-            .order_by(CustomSkill.created_at.desc())
+        rows = (
+            await session.execute(
+                select(CustomSkill)
+                .where(CustomSkill.owner_user_id == subject)
+                .order_by(CustomSkill.created_at.desc())
+            )
+        ).scalars().all()
+        resources_by_skill: dict[str, list[CustomSkillFile]] = {}
+        if rows:
+            resource_rows = (
+                await session.execute(
+                    select(CustomSkillFile)
+                    .where(CustomSkillFile.skill_id.in_([row.id for row in rows]))
+                    .order_by(CustomSkillFile.path.asc())
+                )
+            ).scalars().all()
+            for resource in resource_rows:
+                resources_by_skill.setdefault(resource.skill_id, []).append(resource)
+    return [_to_response(row, resources_by_skill.get(row.id, [])) for row in rows]
+
+
+@router.get("/available", response_model=list[AvailableSkillResponse])
+async def available_skills(
+    preset_id: str | None = None,
+    identity: IdentityContext = Depends(require_member()),
+):
+    preset_cfg = await get_effective_preset_config(preset_id, identity)
+    manager = SkillManager(
+        skill_dirs=default_skill_dirs(),
+        allowed_skills=preset_cfg.get("allowed_skills"),
+        extra_skills=await load_user_custom_skills(identity.acting_subject_id),
+    )
+    return [
+        AvailableSkillResponse(
+            slug=item.name,
+            name=item.display_name,
+            description=item.description,
+            source=item.source,
+            disable_model_invocation=item.disable_model_invocation,
+            resource_count=item.resource_count,
         )
-        skills = result.scalars().all()
-    return [_to_response(s) for s in skills]
+        for item in manager.get_all_metadata(include_manual_only=True)
+    ]
 
 
 @router.post("", response_model=CustomSkillResponse, status_code=201)
@@ -281,36 +520,250 @@ async def create_skill(
     data: CustomSkillCreate,
     identity: IdentityContext = Depends(require_member()),
 ):
-    """创建自定义技能。归属盖章：tenant_id=当前租户、owner_user_id=行事主体。"""
-    _validate(data.name, data.description, data.instructions)
+    slug = data.slug.strip() if data.slug else _derived_slug(data.name)
+    _validate(
+        name=data.name,
+        slug=slug,
+        description=data.description,
+        instructions=data.instructions,
+    )
     subject = identity.acting_subject_id
     if subject is None:
         raise HTTPException(status_code=403, detail="当前身份无法创建个人技能")
-
+    manifest = _manifest_with_display_name(data.manifest, data.name.strip())
     async with async_session() as session:
-        # 同一用户下技能名唯一（read_skill 按 name 加载，重名会产生歧义）
-        dup = await session.execute(
-            select(CustomSkill).where(
-                CustomSkill.owner_user_id == subject,
-                CustomSkill.name == data.name.strip(),
-            )
+        await _ensure_slug_available(
+            session,
+            owner_user_id=subject,
+            slug=slug,
         )
-        if dup.scalar_one_or_none() is not None:
-            raise HTTPException(status_code=409, detail="已存在同名技能")
-
         skill = CustomSkill(
             id=str(uuid.uuid4()),
             owner_user_id=subject,
             tenant_id=identity.tenant_id,
             name=data.name.strip(),
+            slug=slug,
             description=data.description.strip(),
             instructions=data.instructions,
             enabled=data.enabled,
+            disable_model_invocation=data.disable_model_invocation,
+            manifest=manifest,
         )
+        skill.package_hash = package_hash(_rendered_markdown(row=skill, resources=[]), [])
         session.add(skill)
         await session.commit()
         await session.refresh(skill)
         return _to_response(skill)
+
+
+@router.post("/import-url", response_model=CustomSkillResponse, status_code=201)
+async def import_skill_from_url(
+    data: SkillImportRequest,
+    identity: IdentityContext = Depends(require_member()),
+):
+    subject = identity.acting_subject_id
+    if subject is None:
+        raise HTTPException(status_code=403, detail="当前身份无法导入个人技能")
+    try:
+        package = await download_skill_package(
+            data.url,
+            entry_path=data.entry_path,
+        )
+    except SkillImportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return await _save_imported_package(
+        package,
+        source_url=data.url.strip(),
+        identity=identity,
+        subject=subject,
+        enabled=data.enabled,
+    )
+
+
+@router.post("/import-url/preview", response_model=SkillImportPreviewResponse)
+async def preview_skill_import(
+    data: SkillImportPreviewRequest,
+    identity: IdentityContext = Depends(require_member()),
+):
+    try:
+        preview = await preview_skill_source(data.url)
+    except SkillImportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    builtin_manager = SkillManager(skill_dirs=default_skill_dirs())
+    builtin_slugs = {
+        item.name
+        for item in builtin_manager.get_all_metadata(include_manual_only=True)
+    }
+    subject = identity.acting_subject_id
+    existing_slugs: set[str] = set()
+    if subject:
+        async with async_session() as session:
+            rows = (
+                await session.execute(
+                    select(CustomSkill.slug).where(
+                        CustomSkill.owner_user_id == subject
+                    )
+                )
+            ).scalars().all()
+            existing_slugs = {slug for slug in rows if slug}
+
+    seen_slugs: set[str] = set()
+    items: list[SkillImportPreviewItem] = []
+    for item in preview.packages:
+        metadata = item.metadata
+        error = item.error
+        if metadata is not None and error is None:
+            if metadata.slug in builtin_slugs:
+                error = "技能标识与平台内置技能冲突"
+            elif metadata.slug in existing_slugs:
+                error = "已存在同名技能标识"
+            elif metadata.slug in seen_slugs:
+                error = "当前来源中重复出现同一技能标识"
+        if metadata is not None:
+            seen_slugs.add(metadata.slug)
+        items.append(
+            SkillImportPreviewItem(
+                path=item.path,
+                slug=metadata.slug if metadata else None,
+                name=metadata.display_name if metadata else None,
+                description=metadata.description if metadata else None,
+                valid=metadata is not None and error is None,
+                error=error,
+                resource_count=item.resource_count,
+                disable_model_invocation=(
+                    metadata.disable_model_invocation if metadata else False
+                ),
+            )
+        )
+    return SkillImportPreviewResponse(
+        source_url=preview.source_url,
+        resolved_url=preview.resolved_url,
+        archive_sha256=preview.archive_sha256,
+        items=items,
+    )
+
+
+@router.post("/import-url/batch", response_model=SkillImportBatchResponse)
+async def import_skill_batch(
+    data: SkillImportBatchRequest,
+    identity: IdentityContext = Depends(require_member()),
+):
+    subject = identity.acting_subject_id
+    if subject is None:
+        raise HTTPException(status_code=403, detail="当前身份无法导入个人技能")
+    try:
+        collection = await extract_skill_source(
+            data.url,
+            data.paths,
+            expected_archive_sha256=data.archive_sha256,
+        )
+    except SkillImportConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SkillImportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    results: list[SkillImportBatchItem] = []
+    imported = skipped = failed = 0
+    for candidate in collection.packages:
+        package = candidate.package
+        if package is None:
+            failed += 1
+            results.append(
+                SkillImportBatchItem(
+                    path=candidate.path,
+                    status="failed",
+                    slug=None,
+                    name=None,
+                    error=candidate.error or "技能格式无效",
+                )
+            )
+            continue
+        try:
+            saved = await _save_imported_package(
+                package,
+                source_url=data.url.strip(),
+                identity=identity,
+                subject=subject,
+                enabled=data.enabled,
+            )
+        except HTTPException as exc:
+            status = "skipped" if exc.status_code == 409 else "failed"
+            if status == "skipped":
+                skipped += 1
+            else:
+                failed += 1
+            results.append(
+                SkillImportBatchItem(
+                    path=candidate.path,
+                    status=status,
+                    slug=package.metadata.slug,
+                    name=package.metadata.display_name,
+                    error=str(exc.detail),
+                )
+            )
+            continue
+        except Exception as exc:  # noqa: BLE001 - one package failure must not stop the batch
+            logger.exception("批量导入技能失败: %s", candidate.path)
+            failed += 1
+            results.append(
+                SkillImportBatchItem(
+                    path=candidate.path,
+                    status="failed",
+                    slug=package.metadata.slug,
+                    name=package.metadata.display_name,
+                    error=str(exc) or type(exc).__name__,
+                )
+            )
+            continue
+        imported += 1
+        results.append(
+            SkillImportBatchItem(
+                path=candidate.path,
+                status="imported",
+                slug=package.metadata.slug,
+                name=package.metadata.display_name,
+                error=None,
+                skill=saved,
+            )
+        )
+    return SkillImportBatchResponse(
+        imported=imported,
+        skipped=skipped,
+        failed=failed,
+        archive_sha256=collection.archive_sha256,
+        items=results,
+    )
+
+
+@router.get("/{skill_id}/export")
+async def export_skill(
+    skill_id: str,
+    identity: IdentityContext = Depends(require_member()),
+):
+    async with async_session() as session:
+        skill = await _get_owned_or_404(session, skill_id, identity)
+        resources = await _resource_rows(session, skill_id)
+    slug = skill_slug_for_row(skill)
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(f"{slug}/SKILL.md", _rendered_markdown(
+            row=skill,
+            resources=[(item.path, item.content) for item in resources],
+        ))
+        for resource in resources:
+            info = zipfile.ZipInfo(f"{slug}/{resource.path}")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o755 if resource.executable else 0o644) << 16
+            archive.writestr(info, resource.content)
+    filename = f"{slug}.zip"
+    return Response(
+        content=output.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+        },
+    )
 
 
 @router.put("/{skill_id}", response_model=CustomSkillResponse)
@@ -319,36 +772,47 @@ async def update_skill(
     data: CustomSkillUpdate,
     identity: IdentityContext = Depends(require_member()),
 ):
-    """更新自定义技能（仅创建者本人）。"""
     async with async_session() as session:
         skill = await _get_owned_or_404(session, skill_id, identity)
-
+        slug = data.slug.strip() if data.slug is not None else skill_slug_for_row(skill)
         new_name = data.name.strip() if data.name is not None else skill.name
         new_desc = data.description.strip() if data.description is not None else skill.description
         new_inst = data.instructions if data.instructions is not None else skill.instructions
-        _validate(new_name, new_desc, new_inst)
-
-        # 改名时查重（排除自身）
-        if data.name is not None and new_name != skill.name:
-            dup = await session.execute(
-                select(CustomSkill).where(
-                    CustomSkill.owner_user_id == skill.owner_user_id,
-                    CustomSkill.name == new_name,
-                    CustomSkill.id != skill_id,
-                )
-            )
-            if dup.scalar_one_or_none() is not None:
-                raise HTTPException(status_code=409, detail="已存在同名技能")
-
+        _validate(
+            name=new_name,
+            slug=slug,
+            description=new_desc,
+            instructions=new_inst,
+        )
+        await _ensure_slug_available(
+            session,
+            owner_user_id=skill.owner_user_id or "",
+            slug=slug,
+            exclude_id=skill.id,
+        )
+        resources = await _resource_rows(session, skill_id)
         skill.name = new_name
+        skill.slug = slug
         skill.description = new_desc
         skill.instructions = new_inst
         if data.enabled is not None:
             skill.enabled = data.enabled
-
+        if data.disable_model_invocation is not None:
+            skill.disable_model_invocation = data.disable_model_invocation
+        if data.manifest is not None:
+            skill.manifest = _manifest_with_display_name(data.manifest, new_name)
+        elif skill.manifest:
+            skill.manifest = _manifest_with_display_name(skill.manifest, new_name)
+        skill.package_hash = package_hash(
+            _rendered_markdown(
+                row=skill,
+                resources=[(item.path, item.content) for item in resources],
+            ),
+            [(item.path, item.content) for item in resources],
+        )
         await session.commit()
         await session.refresh(skill)
-        return _to_response(skill)
+        return _to_response(skill, resources)
 
 
 @router.delete("/{skill_id}", status_code=204)
@@ -356,8 +820,10 @@ async def delete_skill(
     skill_id: str,
     identity: IdentityContext = Depends(require_member()),
 ):
-    """删除自定义技能（仅创建者本人）。"""
     async with async_session() as session:
         skill = await _get_owned_or_404(session, skill_id, identity)
+        await session.execute(
+            sql_delete(CustomSkillFile).where(CustomSkillFile.skill_id == skill.id)
+        )
         await session.delete(skill)
         await session.commit()

@@ -1,6 +1,8 @@
 ---
-name: 纪要摘要师
+name: meeting-summarizer
 description: 把长文档、会议记录、报告提炼为结构化摘要。当用户需要总结文档要点、提炼会议纪要、生成行动项清单、或要求"总结一下/提炼要点/列出待办"时使用此技能。
+metadata:
+  display-name: 纪要摘要师
 ---
 
 # 纪要摘要师

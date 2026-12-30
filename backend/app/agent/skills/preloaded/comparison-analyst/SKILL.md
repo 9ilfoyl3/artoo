@@ -1,6 +1,8 @@
 ---
-name: 对比分析师
+name: comparison-analyst
 description: 对多个对象进行结构化对比分析。当用户需要比较多个方案/产品/文档/概念的异同、列出优劣、做选型建议、或问"A 和 B 有什么区别"时使用此技能。
+metadata:
+  display-name: 对比分析师
 ---
 
 # 对比分析师

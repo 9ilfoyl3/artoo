@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import { Warehouse } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/components/motion/animated-toast-stack'
-import { knowledgeBaseApi, llmConfigApi, sessionApi, agentPresetApi, sessionFileApi, truncateSessionTitle } from '@/lib/api'
+import { knowledgeBaseApi, llmConfigApi, sessionApi, agentPresetApi, sessionFileApi, skillsApi, truncateSessionTitle } from '@/lib/api'
 import type { SessionFileResponse, MessageAttachment } from '@/lib/api'
 import MessageBubble from '@/components/chat/MessageBubble'
 import type { Message, Reference, ContentSegment } from '@/components/chat/MessageBubble'
@@ -123,6 +123,11 @@ function Chat() {
   const { data: agentPresets = [] } = useQuery({
     queryKey: ['agent-presets'],
     queryFn: () => agentPresetApi.list(),
+  })
+
+  const { data: skills = [] } = useQuery({
+    queryKey: ['skills', 'available', selectedPreset],
+    queryFn: () => skillsApi.available(selectedPreset || undefined),
   })
 
   // 会话上传文件列表（仅在会话存在时拉取；切会话时随 currentSessionId 重新拉）
@@ -1250,6 +1255,7 @@ function Chat() {
     knowledgeBases,
     llmConfigs,
     agentPresets,
+    skills,
     onInputChange: setInput,
     onSend: handleSend,
     onStop: handleStop,

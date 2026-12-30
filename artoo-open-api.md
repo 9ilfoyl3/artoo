@@ -2833,3 +2833,52 @@ data: {"type":"message_saved","message_id":"msg_assistant_002"}
 - `.doc` 一直由 `DocLoader` 经 LibreOffice 转换后走 DOCX 解析链；默认后端镜像已安装 LibreOffice，自建环境需自行安装。
 - `odt, ods, odp, odg, html, htm, mhtml, epub, ofd` 由 `DocumentOCRLoader` 交给配置为默认的文档解析型 OCR Provider（当前为 AnyOCR）。它们是“允许上传”的格式，不是离线可解析格式：未配置该 Provider 或 Provider 不支持时，后台处理会失败（文档状态 `failed`、会话文件 `error_message`），而不是在上传时返回 `400`。
 - 兼容性：上传请求、响应结构和错误码不变；已有调用方若此前因手册未列而绕开这些格式，现在可按上述前提使用。音频格式仍依赖 ASR 服务；实际支持范围以服务端错误响应和部署配置为准。
+
+### 2026-12-29：标准 Agent Skills、`/skill` 调用与链接导入
+
+个人技能接口 `/api/skills` 升级为标准 Agent Skills 能力。技能由稳定标识 `slug`、
+用户可见的 `name`、`description`、`instructions` 和可选资源文件组成；导出时生成
+包含 `SKILL.md`、`references/`、`assets/`、`scripts/` 的标准 ZIP。`slug` 只允许小写
+字母、数字和单连字符，最长 64 字符，不能与平台内置技能或同一用户的另一技能重复。
+
+- `GET /api/skills`：返回当前用户的技能；每项新增 `slug`、
+  `disable_model_invocation`、`source_url`、`package_hash`、`manifest` 和 `resources`。
+- `GET /api/skills/available?preset_id=...`：返回当前用户在指定（或默认）Agent 预设下
+  可显式调用的完整目录，包括预置技能、已启用个人技能和仅手动调用的技能；聊天输入框
+  的 `/` 自动补全读取此接口，而不是只读取个人 CRUD 列表。
+- `POST /api/skills`：创建技能。`name` 是显示名称，`slug` 是 `/skill` 标识；新调用方
+  应显式传 `slug`。旧调用方不传时，服务端会从纯英文 `name` 推导，无法推导时生成
+  `custom-<8位十六进制>`。
+- `PUT /api/skills/{skill_id}`、`DELETE /api/skills/{skill_id}`：仍仅允许所有者修改和
+  删除。更新会重新计算 `package_hash`。
+- `POST /api/skills/import-url/preview`：请求体 `{"url":"..."}`。支持 GitHub `tree`
+  目录链接、标准技能 ZIP 或单个 `SKILL.md`。GitHub 链接会下载仓库归档，在 URL 指定
+  的目录下递归发现全部 `SKILL.md`，每个技能独立列为 `items[]`，返回其 `path`、`slug`、
+  `name`、`description`、`resource_count`、`valid` 和格式/冲突 `error`。预览响应同时
+  返回 `archive_sha256`，供批量导入时校验来源未变化。
+- `POST /api/skills/import-url/batch`：请求体
+  `{"url":"...","paths":["engineering/code-review"],"archive_sha256":"...","enabled":false}`。
+  一次导入用户勾选的一个或多个技能；每项独立校验和落库，响应逐项返回
+  `status=imported|skipped|failed` 与错误，不会因一个错误回滚整批。导入默认停用。
+  单次下载上限 10 MB，集合归档解压上限 100 MB / 5000 个条目，每个技能包上限 20 MB /
+  200 个资源文件；每次跳转都会拒绝内网、回环、保留地址及非标准端口，并拒绝加密包、
+  符号链接、路径穿越、重复路径与网页 HTML。
+- `POST /api/skills/import-url`：保留旧单技能调用方式，请求体
+  `{"url":"...","entry_path":"optional/dir","enabled":false}`；多技能集合应使用
+  `preview` + `batch`。
+- `GET /api/skills/{skill_id}/export`：返回 `application/zip`，包含标准
+  `<slug>/SKILL.md` 及技能资源。
+- `POST /api/skills/generate`：仍由一句话生成可编辑表单，响应新增 `slug`，并返回标准
+  `name`、`description`、`instructions`。
+
+对话请求最后一条用户消息可使用 `/skill:<slug> <request>`（也兼容
+`/skill <slug> <request>`）。服务端按当前用户和预设白名单解析技能，立即把标准指令
+展开到本轮模型输入并强制走 Agent 路由，不依赖模型是否主动调用 `read_skill`。原始
+命令保留为用户可见消息；展开文本另存为模型历史内容，供后续轮次回放。启用 sandbox
+时，技能包会按内容哈希投影到会话工作目录 `.artoo/skills/<slug>-<hash>/`；未启用
+sandbox 时，文本引用通过 `read_skill_file` 按需读取，二进制资源需要 sandbox 执行环境。
+
+兼容性：旧技能仍可读取，缺失的 `slug` 由 `legacy-skill-<稳定 ID>` 回退，并在下一次
+编辑时写回。技能名称以前同时承担显示名和调用标识；现在 `name` 仅作显示名，
+`slug` 才是稳定调用标识。`allowed-tools` frontmatter 会被保存和导出，但不会扩大预设
+的工具权限，实际工具仍受 `allowed_tools` 白名单约束。
