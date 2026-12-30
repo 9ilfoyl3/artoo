@@ -217,8 +217,16 @@ def test_system_prompt_sections_follow_pi_modular_layout() -> None:
     assert "execution" not in sections["preamble"]
     assert "`bash`" in sections["sandbox_guidance"]
     assert "`present_files`" in sections["sandbox_guidance"]
+    assert "never create a delivery directory named `./outputs`" in sections["sandbox_guidance"]
+    assert "Write final deliverables to the sibling directory `../outputs/`" in sections["sandbox_guidance"]
+    assert "pass `outputs/report.docx`" in sections["sandbox_guidance"]
     assert "editable DOCX" in sections["sandbox_guidance"]
     assert "python-docx" in sections["sandbox_guidance"]
+    assert "generating or modifying any file or artifact" in sections["sandbox_guidance"]
+    assert "real execution environment" in sections["sandbox_guidance"]
+    assert "native application's preview or model/API" in sections["sandbox_guidance"]
+    assert "do not add an export or conversion step" in sections["sandbox_guidance"]
+    assert "Do not publish a result whose verification" in sections["sandbox_guidance"]
 
     prompt = render_system_prompt(
         AgentConfig(),

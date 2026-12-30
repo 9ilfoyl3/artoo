@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -22,6 +24,16 @@ class ReadRequest(BaseModel):
     owner_id: str
     session_id: str
     path: str
+
+
+class WriteWorkFileRequest(BaseModel):
+    tenant_id: str
+    owner_id: str
+    session_id: str
+    path: str
+    content: str | None = None
+    content_base64: str | None = None
+    mode: int | None = Field(default=None, ge=0, le=0o777)
 
 
 class WarmRequest(BaseModel):
@@ -58,6 +70,8 @@ class SandboxApp:
         self.app.add_api_route("/v1/exec", self.exec, methods=["POST"])
         self.app.add_api_route("/v1/reap", self.reap, methods=["POST"])
         self.app.add_api_route("/v1/read-output", self.read_output, methods=["POST"])
+        self.app.add_api_route("/v1/write-work-file", self.write_work_file, methods=["POST"])
+        self.app.add_api_route("/v1/read-work-file", self.read_work_file, methods=["POST"])
 
     def _validate_identity(self, tenant_id: str, owner_id: str) -> None:
         from .manager import _checked_id
@@ -144,6 +158,51 @@ class SandboxApp:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="artifact not found") from exc
+
+    async def write_work_file(self, request: WriteWorkFileRequest):
+        try:
+            self._validate_identity(request.tenant_id, request.owner_id)
+            if (request.content is None) == (request.content_base64 is None):
+                raise ValueError("provide exactly one of content or content_base64")
+            content: str | bytes
+            if request.content_base64 is not None:
+                try:
+                    content = base64.b64decode(
+                        request.content_base64,
+                        validate=True,
+                    )
+                except (binascii.Error, ValueError) as exc:
+                    raise ValueError("content_base64 is not valid base64") from exc
+            else:
+                content = request.content or ""
+            path = await asyncio.to_thread(
+                self.manager.write_work_file,
+                request.tenant_id,
+                request.owner_id,
+                request.session_id,
+                request.path,
+                content,
+                request.mode,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"path": path}
+
+    async def read_work_file(self, request: ReadRequest):
+        try:
+            self._validate_identity(request.tenant_id, request.owner_id)
+            content = await asyncio.to_thread(
+                self.manager.read_work_file,
+                request.tenant_id,
+                request.owner_id,
+                request.session_id,
+                request.path,
+            )
+            return Response(content=content, media_type="application/octet-stream")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="work file not found") from exc
 
     async def reap(self):
         return {"removed": self.manager.reap_idle()}

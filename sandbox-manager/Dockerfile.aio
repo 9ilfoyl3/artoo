@@ -1,8 +1,22 @@
 ARG AIO_BASE_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest
 FROM ${AIO_BASE_IMAGE}
 
-# The official AIO image ships openpyxl and python-pptx but not python-docx.
-# Keep the derived image thin: add only that pinned dependency and reuse the
-# official image entrypoint, tools and runtime services.
+# The official AIO image ships the document libraries, CJK fonts, and virtual
+# display/screenshot tools but not LibreOffice. Install its native components
+# and UNO bindings as ordinary sandbox capabilities so scripts can inspect a
+# document through the application UI/API instead of adding a format-specific
+# validation tool.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        fonts-noto-cjk \
+        libreoffice-calc \
+        libreoffice-draw \
+        libreoffice-gtk3 \
+        libreoffice-impress \
+        libreoffice-writer \
+        python3-uno \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN python3 -m pip install --no-cache-dir python-docx==1.2.0 \
-    && python3 -c "import docx"
+    && python3 -c "import docx, fitz, openpyxl, pptx, uno" \
+    && command -v soffice >/dev/null

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+
 import httpx
 
 from app.config import get_settings
@@ -63,3 +65,33 @@ class SandboxClient:
                 raise FileNotFoundError(path)
             response.raise_for_status()
             return response.content
+
+    async def write_work_file(
+        self,
+        *,
+        tenant_id: str,
+        owner_id: str,
+        session_id: str,
+        path: str,
+        content: str | bytes,
+        mode: int | None = None,
+    ) -> str:
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            payload: dict = {
+                "tenant_id": tenant_id,
+                "owner_id": owner_id,
+                "session_id": session_id,
+                "path": path,
+            }
+            if isinstance(content, bytes):
+                payload["content_base64"] = base64.b64encode(content).decode("ascii")
+            else:
+                payload["content"] = content
+            if mode is not None:
+                payload["mode"] = mode
+            response = await client.post(
+                f"{self.base_url}/v1/write-work-file",
+                json=payload,
+            )
+            response.raise_for_status()
+            return str(response.json()["path"])

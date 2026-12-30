@@ -216,23 +216,42 @@ def build_system_prompt_sections(
         sandbox_lines.extend([
             "## Sandbox workspace",
             "- Use `bash` for file and code work in the current session workspace.",
-            "- The bash tool starts in the current session's `work` directory. Use the "
-            "current working directory for temporary files and `../outputs` for final "
-            "deliverables; when calling `present_files`, pass the same path as "
-            "`outputs/<file>` (the artifact API root is the session directory).",
+            "- The bash tool starts in the session's `work/` directory. Keep temporary "
+            "files under this directory, but never create a delivery directory named "
+            "`./outputs` here—it is not the session output directory.",
+            "- Write final deliverables to the sibling directory `../outputs/`, for "
+            "example `../outputs/report.docx`. `present_files` takes paths relative to "
+            "the session directory, so pass `outputs/report.docx` for that same file.",
+            "- After generating or modifying any file or artifact, verify the actual "
+            "result in the real execution environment before delivering it. Base the "
+            "conclusion on observed behavior, execution results, or rendered/inspected "
+            "output—not on assumptions, a self-reported success summary, or a count "
+            "derived only from the source representation.",
+            "- Prefer one script or command that creates or changes the result, validates "
+            "it, and reports a concise outcome as a sequence. Redirect verbose intermediate "
+            "logs to workspace files and print only the outcome plus actionable failure "
+            "details, so detailed intermediate output does not enter the model context.",
+            "- Use the real capabilities available in the sandbox for that artifact's "
+            "domain, such as tests, compilers, application previews, automation APIs, "
+            "renderers, linters, or programmatic checks. Prefer observing the native "
+            "application's preview or model/API when it can expose the needed state; do "
+            "not add an export or conversion step merely to inspect something the "
+            "native application can already show or query.",
         ])
     if "present_files" in tool_set:
         if not sandbox_lines:
             sandbox_lines.append("## Sandbox workspace")
         sandbox_lines.extend([
-            "- Put only final deliverables in the outputs directory, then call "
-            "`present_files` with workspace-relative paths such as "
-            "`outputs/report.docx` (not `../outputs/...`). Do not claim a file is delivered until "
-            "`present_files` succeeds.",
+            "- Put only final deliverables in the sibling `../outputs/` directory, then "
+            "call `present_files` with session-relative paths such as "
+            "`outputs/report.docx` (not `../outputs/report.docx`). Do not claim a file "
+            "is delivered until `present_files` succeeds.",
+            "- Before calling `present_files`, ensure the relevant real-environment "
+            "verification succeeded. Do not publish a result whose verification "
+            "failed or could not be completed.",
             "- For a formal document, prefer an editable DOCX generated with "
             "`python-docx` unless the user explicitly requests TXT, Markdown, PDF, "
-            "or another format. Validate the generated document before calling "
-            "`present_files`.",
+            "or another format.",
         ])
     sandbox_guidance = "\n".join(sandbox_lines)
 

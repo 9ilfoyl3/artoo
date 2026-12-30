@@ -133,9 +133,12 @@ SANDBOX_REAP_INTERVAL_SECONDS=60
 SANDBOX_MAX_ACTIVE_CONTAINERS=20
 ```
 
-启用前需要在构建机预拉官方 AIO 基础镜像并由构建步骤生成薄的 `artoo-aio`
+启用前需要在构建机预拉官方 AIO 基础镜像并由构建步骤生成派生的 `artoo-aio`
 镜像；目标机只需加载应用镜像包，修改 `.env` 后才开启 `SANDBOX_ENABLED=true`。
-`artoo-aio` 只预装固定版本 `python-docx`，其余工具和服务沿用官方 AIO 镜像。
+`artoo-aio` 预装固定版本 `python-docx`、带原生 GTK 界面和 `python3-uno`
+绑定的 LibreOffice Writer/Calc/Draw/Impress，以及 Noto CJK 字体，使模型脚本
+能复用官方镜像已有的虚拟显示与截图能力直接预览，或通过 UNO API 查询文档模型、
+布局和页面信息，无需先导出 PDF；其余工具和服务沿用官方 AIO 镜像。
 `/var/lib/artoo/sandboxes` 必须使用持久磁盘，保存用户级工作区和会话
 `work/uploads/outputs`；最终产物仍写入 MinIO/S3。`sandbox-manager` 的 8100
 端口只供 backend 访问，不要暴露到公网。
