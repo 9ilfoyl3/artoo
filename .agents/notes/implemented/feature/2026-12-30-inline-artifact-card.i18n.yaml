@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/feature/2026-12-30-inline-artifact-card.md .agents/notes/implemented/feature/2026-12-30-inline-artifact-card.zh.md
+2026-12-30-inline-artifact-card.md: b945c27662c839ac0a9612a64d79f729021ccf5b
+2026-12-30-inline-artifact-card.zh.md: d00e2af0963df6e5f68da560874811a6f1d60a90

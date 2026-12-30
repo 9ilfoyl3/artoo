@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import MessageBubble, { ToolCallArguments, ToolCallOutput, type Message } from './MessageBubble'
 
@@ -494,7 +494,7 @@ describe('MessageBubble artifact cards', () => {
     expect(screen.getByRole('button', { name: '下载 民事判决书（拟稿）.docx' })).toBeInTheDocument()
   })
 
-  it('renders the artifact card at the end of the message, after text and activity', () => {
+  it('renders the artifact card inside the response body, before the action row', () => {
     const message: Message = {
       role: 'assistant',
       content: '',
@@ -519,16 +519,24 @@ describe('MessageBubble artifact cards', () => {
     const root = [...container.querySelectorAll('.space-y-2')].find((node) =>
       node.querySelector(':scope > [data-state]')
     )!
-    const kinds = [...root.children].map((child) =>
-      child.matches('[data-slot="artifact-card"]') ||
-      child.querySelector('[data-slot="artifact-card"]')
-        ? 'artifact'
-        : child.querySelector('[data-content="trace"]')
-          ? 'activity'
-          : 'text'
-    )
-    expect(kinds).toEqual(['activity', 'text', 'artifact'])
-    expect(root.children[1].textContent).toContain('文件已生成。')
+    const activityNode = root.children[0]
+    const responseNode = root.children[1] as HTMLElement
+    const card = within(responseNode).getByText('民事判决书（拟稿）.docx').closest(
+      '[data-slot="artifact-card"]',
+    )!
+    const content = within(responseNode).getByText('文件已生成。')
+    const copyAction = within(responseNode).getByRole('button', { name: /复制|Copy/ })
+
+    expect(activityNode.querySelector('[data-content="trace"]')).not.toBeNull()
+    expect(
+      activityNode.compareDocumentPosition(responseNode) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      content.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      card.compareDocumentPosition(copyAction) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 
   it('merges every artifact-publishing call in a message into one card with all files', () => {
@@ -652,7 +660,10 @@ describe('MessageBubble artifact cards', () => {
 
     const card = container.querySelector('[data-slot="artifact-card"]')
     expect(card?.getAttribute('data-state')).toBe('failed')
-    expect(screen.getByText('artifact path must belong to current session outputs')).toBeInTheDocument()
+    expect(screen.getByText('文件发布失败，请重新生成或稍后重试。')).toBeInTheDocument()
+    expect(
+      screen.queryByText('artifact path must belong to current session outputs'),
+    ).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /下载/ })).toBeNull()
   })
 })
