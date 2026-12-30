@@ -158,7 +158,25 @@ class TokenEstimator:
         """Estimate one message without applying provider calibration."""
         tokens = PER_MESSAGE_OVERHEAD
         tokens += self._raw_estimate_string(msg.get("role") or "")
-        tokens += self._raw_estimate_string(msg.get("content") or "")
+        content = msg.get("content") or ""
+        if isinstance(content, str):
+            tokens += self._raw_estimate_string(content)
+        elif isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    tokens += self._raw_estimate_string(str(part))
+                    continue
+                part_type = part.get("type")
+                if part_type in {"image", "image_url"}:
+                    # Vision tokenization depends on the provider and image size.
+                    # Charge a conservative fixed estimate for context budgeting.
+                    tokens += 1024
+                elif part_type == "text":
+                    tokens += self._raw_estimate_string(part.get("text") or "")
+        elif isinstance(content, dict):
+            tokens += self._raw_estimate_string(
+                content.get("text") or str(content)
+            )
         tokens += self._raw_estimate_string(msg.get("name") or "")
 
         for tool_call in msg.get("tool_calls") or []:

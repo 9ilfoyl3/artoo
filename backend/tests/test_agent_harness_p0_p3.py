@@ -193,11 +193,13 @@ def test_system_prompt_sections_follow_pi_modular_layout() -> None:
             "search_knowledge",
             "read_attachment",
             "bash",
+            "view_image",
             "present_files",
             "read_skill",
         ],
         skills=[("contract-review", "Review contract clauses")],
         include_clock=False,
+        supports_image_input=True,
     )
 
     assert set(sections) >= {
@@ -226,6 +228,9 @@ def test_system_prompt_sections_follow_pi_modular_layout() -> None:
     assert "real execution environment" in sections["sandbox_guidance"]
     assert "native application's preview or model/API" in sections["sandbox_guidance"]
     assert "do not add an export or conversion step" in sections["sandbox_guidance"]
+    assert "screenshot" in sections["sandbox_guidance"]
+    assert "`view_image`" in sections["sandbox_guidance"]
+    assert "configured to inspect images" in sections["sandbox_guidance"]
     assert "Do not publish a result whose verification" in sections["sandbox_guidance"]
 
     prompt = render_system_prompt(
@@ -234,10 +239,12 @@ def test_system_prompt_sections_follow_pi_modular_layout() -> None:
             "search_knowledge",
             "read_attachment",
             "bash",
+            "view_image",
             "present_files",
             "read_skill",
         ],
         include_clock=False,
+        supports_image_input=True,
     )
     assert "<rules>" in prompt
     assert "<evidence>" in prompt
@@ -258,6 +265,19 @@ def test_system_prompt_does_not_advertise_unregistered_tools() -> None:
     assert "skills" not in sections
     assert "bash" not in sections["evidence"]
     assert "search_knowledge" in sections["evidence"]
+
+
+def test_system_prompt_explicitly_disables_visual_claims_for_non_vision_model() -> None:
+    sections = build_system_prompt_sections(
+        AgentConfig(),
+        available_tools=["bash", "view_image", "present_files"],
+        include_clock=False,
+        supports_image_input=False,
+    )
+
+    assert "does not enable image input" in sections["sandbox_guidance"]
+    assert "Do not claim visual inspection" in sections["sandbox_guidance"]
+    assert "configured to inspect images" not in sections["sandbox_guidance"]
 
 
 def test_reasoning_effort_is_only_sent_when_configured() -> None:

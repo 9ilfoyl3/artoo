@@ -21,7 +21,17 @@ def estimate_tokens(text: str) -> int:
     Returns:
         估算的 token 数量
     """
-    if not text:
+    if isinstance(text, list):
+        tokens = 0
+        for part in text:
+            if not isinstance(part, dict):
+                tokens += estimate_tokens(str(part))
+            elif part.get("type") in {"image", "image_url"}:
+                tokens += 1024
+            elif part.get("type") == "text":
+                tokens += estimate_tokens(str(part.get("text") or ""))
+        return tokens
+    if not isinstance(text, str) or not text:
         return 0
 
     chinese_chars = 0
@@ -194,7 +204,11 @@ class ContextManager:
 
         for i, msg in enumerate(remaining):
             role = msg.get("role", "")
-            if role == "user" and current_round_indices:
+            if (
+                role == "user"
+                and not msg.get("_artoo_tool_image_result")
+                and current_round_indices
+            ):
                 rounds.append(current_round_indices)
                 current_round_indices = [i]
             else:

@@ -38,6 +38,7 @@ class LLMConfigCreate(BaseModel):
     thinking_control: Optional[str] = None  # none/chat_template_kwargs/enable_thinking/thinking_type
     max_context_tokens: Optional[int] = None
     max_output_tokens: Optional[int] = Field(default=None, ge=1, description="单次输出上限；空表示使用全局配置或服务默认")
+    supports_image_input: bool = False
 
     @field_validator("max_context_tokens", mode="before")
     @classmethod
@@ -60,6 +61,7 @@ class LLMConfigUpdate(BaseModel):
     thinking_control: Optional[str] = None
     max_context_tokens: Optional[int] = None
     max_output_tokens: Optional[int] = Field(default=None, ge=1)
+    supports_image_input: Optional[bool] = None
 
     @field_validator("max_context_tokens", mode="before")
     @classmethod
@@ -84,6 +86,7 @@ class LLMConfigResponse(BaseModel):
     thinking_control: Optional[str] = None
     max_context_tokens: Optional[int] = None
     max_output_tokens: Optional[int] = None
+    supports_image_input: bool
     created_at: str
 
 
@@ -103,6 +106,7 @@ def _to_response(c: LLMConfig) -> "LLMConfigResponse":
         thinking_control=c.thinking_control,
         max_context_tokens=c.max_context_tokens,
         max_output_tokens=c.max_output_tokens,
+        supports_image_input=bool(c.supports_image_input),
         created_at=c.created_at.isoformat() if c.created_at else "",
     )
 
@@ -151,6 +155,7 @@ async def create_llm_config(
         thinking_control=body.thinking_control,
         max_context_tokens=body.max_context_tokens,
         max_output_tokens=body.max_output_tokens,
+        supports_image_input=body.supports_image_input,
     )
     db.add(config)
     await db.flush()

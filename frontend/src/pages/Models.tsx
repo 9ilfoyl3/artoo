@@ -36,6 +36,7 @@ interface LLMConfigItem {
   thinking_control: string | null
   max_context_tokens: number | null
   max_output_tokens: number | null
+  supports_image_input: boolean
   chat_visible: boolean
   created_at: string
 }
@@ -51,6 +52,7 @@ interface FormData {
   thinking_control: ThinkingControlValue
   max_context_tokens: string
   max_output_tokens: string
+  supports_image_input: boolean
   chat_visible: boolean
 }
 
@@ -65,6 +67,7 @@ const emptyForm: FormData = {
   thinking_control: 'none',
   max_context_tokens: '',
   max_output_tokens: '',
+  supports_image_input: false,
   chat_visible: true,
 }
 
@@ -134,6 +137,7 @@ function Models() {
         thinking_control: infra === 'vllm' ? data.thinking_control : undefined,
         max_context_tokens: data.max_context_tokens ? parseInt(data.max_context_tokens) : undefined,
         max_output_tokens: data.max_output_tokens ? parseInt(data.max_output_tokens) : undefined,
+        supports_image_input: data.supports_image_input,
         chat_visible: data.chat_visible,
       })
     },
@@ -158,6 +162,7 @@ function Models() {
         thinking_control: infra === 'vllm' ? data.thinking_control : null,
         max_context_tokens: data.max_context_tokens ? parseInt(data.max_context_tokens) : null,
         max_output_tokens: data.max_output_tokens ? parseInt(data.max_output_tokens) : null,
+        supports_image_input: data.supports_image_input,
         chat_visible: data.chat_visible,
       }
       if (data.api_key) payload.api_key = data.api_key
@@ -250,6 +255,7 @@ function Models() {
       thinking_control: (item.thinking_control as ThinkingControlValue) || 'none',
       max_context_tokens: item.max_context_tokens ? String(item.max_context_tokens) : '',
       max_output_tokens: item.max_output_tokens ? String(item.max_output_tokens) : '',
+      supports_image_input: item.supports_image_input,
       chat_visible: item.chat_visible,
     })
     setThinkingManual(true)  // 编辑既有配置：尊重已存格式，不随服务商/模型自动覆盖
@@ -593,6 +599,12 @@ function Models() {
                 checked={form.stream_enabled}
                 onCheckedChange={(checked) => setForm({ ...form, stream_enabled: checked })}
                 label="启用流式输出"
+              />
+              <Checkbox
+                id="supports_image_input"
+                checked={form.supports_image_input}
+                onCheckedChange={(checked) => setForm({ ...form, supports_image_input: checked })}
+                label="支持图片输入（视觉）"
               />
             </div>
             {dialogTestResult && (

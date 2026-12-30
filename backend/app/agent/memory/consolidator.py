@@ -161,7 +161,10 @@ class MemoryConsolidator:
         # 从该消息到末尾即为当前轮（tail），须完整保留。
         last_user_idx = 0
         for i in range(len(messages) - 1, 0, -1):
-            if messages[i].get("role") == "user":
+            if (
+                messages[i].get("role") == "user"
+                and not messages[i].get("_artoo_tool_image_result")
+            ):
                 last_user_idx = i
                 break
 
@@ -385,6 +388,12 @@ class MemoryConsolidator:
         for msg in messages:
             role = msg.get("role")
             content = msg.get("content") or ""
+            if isinstance(content, list):
+                content = " ".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
 
             if role == "user":
                 parts.append(
@@ -428,7 +437,14 @@ class MemoryConsolidator:
 
         for msg in messages:
             role = msg.get("role")
-            content = self._truncate(msg.get("content") or "", _ARCHIVE_TRUNCATE)
+            content = msg.get("content") or ""
+            if isinstance(content, list):
+                content = " ".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            content = self._truncate(content, _ARCHIVE_TRUNCATE)
 
             if role == "user":
                 parts.append(f"- User: {content}\n")

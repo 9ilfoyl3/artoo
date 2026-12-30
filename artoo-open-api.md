@@ -858,7 +858,7 @@ curl -N -X POST $BASE/v1/chat/completions \
 | `reasoning_delta` | `content`(str)、`iteration`(int) | 推理/思考增量。native thinking 模型来自 `reasoning_content` / `reasoning`；无独立思考通道的模型，tool-call 轮的普通 content 会由服务端归类为此事件 |
 | `tool_call` | `tool_name`(str)、`tool_call_id`(str)、`arguments`(object)、`iteration`(int) | 发起一次工具调用。同一 `iteration` 可并行发多条。`arguments` 为工具入参（如 `{"query":"保修期"}`） |
 | `tool_progress` | `tool_call_id`(str)、`tool_name`(str)、`iteration`(int)、`phase`(str)、`completed`(int)、`total`(int)、`filename`(str, optional)、`success`(bool, optional)、`cache_hit`(bool, optional)、`elapsed_ms`(int)、`message`(str, optional) | 长工具调用的有界进度，不新建步骤行。`phase` 为 `start` / `heartbeat` / `document` / `complete`。当前 `summarize_documents` 会按文档完成情况和最长 10 秒心跳发送；旧客户端可忽略 |
-| `tool_result` | `tool_call_id`(str)、`tool_name`(str)、`success`(bool)、`duration_ms`(int)、`files`(array)、`structured_content`(object, optional) | 工具执行结果。按 `tool_call_id` 回填到对应 `tool_call`。`files` 为本次工具读到的文件，每项 `{id, filename, source}`，`source`∈`document`(知识库文档) / `session-file`(会话临时文件)，可据此拼预览链接（见 4.9 / 8.4）。MCP 工具返回合法 `structuredContent` 时，额外透传 `{kind, data}`，供宿主按 `kind` 渲染；原始工具正文仍不外发 |
+| `tool_result` | `tool_call_id`(str)、`tool_name`(str)、`success`(bool)、`duration_ms`(int)、`files`(array)、`structured_content`(object, optional)、`image_count`(int, optional)、`images`(array, optional) | 工具执行结果。按 `tool_call_id` 回填到对应 `tool_call`。`files` 为本次工具读到的文件，每项 `{id, filename, source}`，`source`∈`document`(知识库文档) / `session-file`(会话临时文件)，可据此拼预览链接（见 4.9 / 8.4）。MCP 工具返回合法 `structuredContent` 时，额外透传 `{kind, data}`，供宿主按 `kind` 渲染；原始工具正文仍不外发。工具返回图片时，`images` 只携带 `{name, mime_type}` 元数据和 `image_count`，不携带图片字节 |
 | `todo_update` | `tool_call_id`(str)、`tool_name`(str)、`iteration`(int)、`count`(int)、`todos`(array)、`finalized`(bool, optional) | `todo_write` 后的完整任务清单快照。每项 `{content: str, status: "pending"\|"in_progress"\|"completed"}`；宿主应替换当前任务列表，不应按增量拼接。`finalized=true` 表示正常结束前服务端兜底将剩余步骤标记完成。旧客户端可忽略 |
 | `llm_retry` | `message`(str)、`code`(str)、`stage`(str)、`retryable`(bool)、`attempt`(int)、`next_attempt`(int)、`max_attempts`(int)、`delay_ms`(int)、`iteration`(int) | Provider 在安全边界内即将自动重试。`attempt` 是从 1 开始、刚刚失败的尝试序号；`next_attempt` 是即将开始的尝试序号。该事件只表达执行状态，不进入答案正文，旧客户端可忽略 |
 | `text_delta` | `content`(str)、`iteration`(int) | 用户可见正文增量。正常情况来自自然停止的 assistant text；服务端兜底/合成答案也使用同一事件。不要把 answer 承载在 tool call 参数里 |
@@ -892,9 +892,16 @@ curl -N -X POST $BASE/v1/chat/completions \
 {"type":"tool_result","tool_call_id":"call_2","tool_name":"external_lookup","success":false,"duration_ms":18,"files":[],"structured_content":{"kind":"io.example.lookup-result.v1","data":{"query":"term","items":[]},"feedback":{"status":"needs_evidence","code":"io.example.query-too-broad","message":"Provide a more specific identifier.","recoverable":true,"next_actions":["retry_with_identifier"]}}}
 ```
 
+工具返回图片时，SSE 只携带元数据：
+
+```json
+{"type":"tool_result","tool_call_id":"call_3","tool_name":"view_image","success":true,"duration_ms":42,"files":[],"image_count":1,"images":[{"name":".artoo/previews/page-1.png","mime_type":"image/png"}]}
+```
+
 已知边界：
 
 - **工具原始输出不外发**：`tool_result` 不会返回 `content[].text` 原文，工具正文既不进 SSE 也不落库。MCP 可额外提供 `structuredContent`；Artoo 仅在其通过 `outputSchema`、大小、深度和字段边界校验后透传 `structured_content`，该对象随 `agent_steps` 持久化以支持历史回放。最终证据仍请取 `references`。
+- **图片结果只向模型传输**：支持图片输入的模型配置下，工具返回的 PNG/JPEG/GIF/WebP 作为多模态图片内容进入当前模型请求；SSE 与 `agent_steps` 仅保留 `image_count` 和 `images[{name, mime_type}]`，不得下发或持久化 base64 图片字节。非视觉模型只收到明确的省略提示。
 - **结构化反馈是可选扩展**：`structured_content.feedback` 可携带 `{status, code?, message?, recoverable?, next_actions?}`。`status` 为 `accepted` / `rejected` / `needs_evidence` / `retryable_error` / `completed`。Artoo 不解释业务字段，只把经过边界校验的反馈作为普通工具观察交给模型。
 - **可恢复反馈有重试上限**：仅当 `recoverable=true` 且 `status` 为 `rejected` / `needs_evidence` / `retryable_error` 时，同一 turn、同一工具和 `code` 最多允许 2 次恢复重试；预算耗尽后模型被要求改变策略或基于现有证据回答。`recoverable=false` 会明确要求不要原位重试。
 - **模型能力差异在服务端收敛**：native thinking 模型的 reasoning 增量即时推送；`<think>` 标记会跨 chunk 解析并按 reasoning 推送；没有标记的普通 content 会缓冲到本轮结束，再根据 tool calls / finish reason 归类为 reasoning 或 text，避免把早期规划误判成正文。
@@ -908,7 +915,7 @@ curl -N -X POST $BASE/v1/chat/completions \
 1. `reasoning_delta`：与前一段合并——若上一段已是 `reasoning` 则把 `content` 追加进去，否则新建一段。
 2. `tool_call`：新建一段，记下 `tool_call_id`、`tool_name`、`arguments`。
 3. `tool_progress`：**不新建段**，按 `tool_call_id` 更新对应 `tool_call` 段的临时进度。宿主可显示 `completed/total`、文件名、缓存命中和经过时间。
-4. `tool_result`：**不新建段**，按 `tool_call_id` 找到对应 `tool_call` 段，回填 `success` / `duration_ms` / `files` / `structured_content`。宿主可按 `structured_content.kind` 选专属 renderer；未知 `kind` 必须回退到通用 JSON/工具卡。
+4. `tool_result`：**不新建段**，按 `tool_call_id` 找到对应 `tool_call` 段，回填 `success` / `duration_ms` / `files` / `structured_content` / `image_count` / `images`。宿主可按 `structured_content.kind` 选专属 renderer；未知 `kind` 必须回退到通用 JSON/工具卡。
 5. `text_delta`：与前一段合并（同规则 1，段类型为 `answer`）。
 6. `turn_end`：标记本轮结束；`finish_reason=length` 时提示正文可能被截断。
 7. `error`：新建独立错误状态段并展示结构化失败信息；若其后仍有 `text_delta`，继续按规则 5 归并到正文。
@@ -2650,7 +2657,7 @@ Agent 模式**不要求发送 `data: [DONE]`**；HTTP 流 EOF 即表示连接关
 | `reasoning_delta` | `content`(str)、`iteration`(int) | - | 追加到当前思考段 |
 | `tool_call` | `tool_name`(str)、`tool_call_id`(str)、`arguments`(object)、`iteration`(int) | - | 新建工具段，按 ID 等待结果 |
 | `tool_progress` | `tool_call_id`(str)、`tool_name`(str)、`iteration`(int)、`elapsed_ms`(int) | `phase`、`completed`、`total`、`filename`、`success`、`cache_hit`、`message` | 按 ID 更新已有工具段，不新建行 |
-| `tool_result` | `tool_call_id`(str)、`tool_name`(str)、`success`(bool)、`duration_ms`(int)、`files`(array) | `structured_content`(object)、`retrieval_audit`(object) | 按 ID 回填工具结果 |
+| `tool_result` | `tool_call_id`(str)、`tool_name`(str)、`success`(bool)、`duration_ms`(int)、`files`(array) | `structured_content`(object)、`retrieval_audit`(object)、`image_count`(int)、`images`(array) | 按 ID 回填工具结果；图片字段只有名称/MIME 元数据，无字节 |
 | `todo_update` | `tool_call_id`(str)、`tool_name`(str)、`iteration`(int)、`todos`(array)、`count`(int)、`finalized`(bool) | - | 用完整快照替换任务清单 |
 | `llm_retry` | `message`(str)、`code`(str)、`stage`(str)、`retryable`(bool)、`attempt`(int)、`next_attempt`(int)、`max_attempts`(int)、`delay_ms`(int)、`iteration`(int) | - | 新建重试状态行，不拼入正文 |
 | `text_delta` | `content`(str)、`iteration`(int) | - | 追加到正文；只有该事件进入最终答案 |

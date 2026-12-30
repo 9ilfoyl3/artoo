@@ -35,6 +35,7 @@ class VllmLLM(LLMProvider):
         provider: str | None = None,
         thinking_control: str | None = None,
         max_output_tokens: int | None = None,
+        supports_image_input: bool = False,
     ):
         """初始化 vLLM 客户端
 
@@ -52,12 +53,14 @@ class VllmLLM(LLMProvider):
                       给定时优先级最高，直接决定 thinking 开关写入哪种字段，
                       跳过厂商/模型名自动猜测（取代脆弱的自动匹配）。
             max_output_tokens: 模型级默认单次输出上限；请求显式 max_tokens 优先。
+            supports_image_input: 当前模型配置是否允许接收图片内容块。
         """
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.thinking_control = thinking_control or None
         self.max_output_tokens = max_output_tokens
+        self.supports_image_input = supports_image_input
         # 模型厂商：决定 thinking 开关注入到请求体的哪个字段（见 thinking_dialect）。
         # 显式指定优先；否则按 base_url 自动检测。
         if provider:

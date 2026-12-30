@@ -38,6 +38,7 @@ from app.agent.tools.search_knowledge import SearchKnowledgeTool, SearchTarget
 from app.agent.tools.todo import TodoWriteTool
 from app.agent.tools.web_search import WebSearchTool
 from app.agent.tools.sandbox_bash import SandboxBashTool
+from app.agent.tools.view_image import ViewImageTool
 from app.agent.tools.present_files import PresentFilesTool
 from app.sandbox_client import SandboxClient
 from app.artifacts.service import ArtifactService
@@ -523,6 +524,7 @@ def _get_cached_llm(
     vendor: str | None = None,
     thinking_control: str | None = None,
     max_output_tokens: int | None = None,
+    supports_image_input: bool = False,
 ) -> LLMProvider:
     """按 (provider, base_url, model, api_key, vendor, thinking_control) 复用 LLM 实例。
 
@@ -540,11 +542,25 @@ def _get_cached_llm(
         _llm_cache = {}
         _llm_cache_loop = loop
 
-    key = (provider, base_url, model, api_key, vendor, thinking_control, max_output_tokens)
+    key = (
+        provider,
+        base_url,
+        model,
+        api_key,
+        vendor,
+        thinking_control,
+        max_output_tokens,
+        supports_image_input,
+    )
     inst = _llm_cache.get(key)
     if inst is None:
         if provider == "ollama":
-            inst = OllamaLLM(base_url=base_url, model=model)
+            inst = OllamaLLM(
+                base_url=base_url,
+                model=model,
+                max_output_tokens=max_output_tokens,
+                supports_image_input=supports_image_input,
+            )
         else:
             inst = VllmLLM(
                 base_url=base_url,
@@ -553,6 +569,7 @@ def _get_cached_llm(
                 provider=vendor,
                 thinking_control=thinking_control,
                 max_output_tokens=max_output_tokens,
+                supports_image_input=supports_image_input,
             )
         _llm_cache[key] = inst
     return inst
@@ -566,6 +583,7 @@ def _create_llm_from_config(config: LLMConfig) -> LLMProvider:
         return _get_cached_llm(
             "ollama", config.base_url, config.model, "",
             max_output_tokens=max_output_tokens,
+            supports_image_input=bool(config.supports_image_input),
         )
     else:
         # provider 字段承载基础设施类型（ollama/vllm）；vendor 承载实际模型厂商，
@@ -579,6 +597,7 @@ def _create_llm_from_config(config: LLMConfig) -> LLMProvider:
             vendor=config.vendor,
             thinking_control=config.thinking_control,
             max_output_tokens=max_output_tokens,
+            supports_image_input=bool(config.supports_image_input),
         )
 
 
@@ -982,6 +1001,10 @@ def _agent_event_to_sse(event: AgentEvent) -> dict | None:
         retrieval_audit = event.data.get("retrieval_audit")
         if retrieval_audit is not None:
             sse_data["retrieval_audit"] = retrieval_audit
+        image_count = event.data.get("image_count")
+        if isinstance(image_count, int) and image_count > 0:
+            sse_data["image_count"] = image_count
+            sse_data["images"] = event.data.get("images", [])
         return sse_data
     elif event.type == EventType.TODO_UPDATE:
         return {
@@ -1276,9 +1299,12 @@ async def _build_agent_runtime(
         tool_registry.register(WebSearchTool(searxng_url=settings.searxng_url))
     # Optional sandbox workspace tools. Disabled by default so existing
     # deployments keep the exact retrieval-only behaviour.
+    sandbox_client = None
     if settings.sandbox_enabled and session_id and caller_ctx is not None:
-        tool_registry.register(SandboxBashTool(SandboxClient()))
-        tool_registry.register(PresentFilesTool(SandboxClient(), ArtifactService()))
+        sandbox_client = SandboxClient()
+        tool_registry.register(SandboxBashTool(sandbox_client))
+        tool_registry.register(PresentFilesTool(sandbox_client, ArtifactService()))
+        tool_registry.register(ViewImageTool(sandbox_client))
 
     # Skills（Progressive Disclosure）：扫描内置技能目录拿到 Level 1 元数据
     # （name+description），注入 system prompt 供模型判断是否需要某个技能；模型按需
@@ -1331,6 +1357,7 @@ async def _build_agent_runtime(
         skills=[(m.name, m.description) for m in skill_metadata],
         timezone_name=timezone_name,
         include_clock=False,
+        supports_image_input=getattr(llm, "supports_image_input", False),
     )
     parallel_tool_calls, tool_call_max_concurrency = _resolve_parallel_tool_config(
         preset_cfg,
@@ -1365,6 +1392,7 @@ async def _build_agent_runtime(
             preset_cfg.get("llm_stall_timeout", AgentConfig.llm_stall_timeout),
         ),
         reasoning_effort=(preset_cfg.get("reasoning_effort") or None),
+        supports_image_input=getattr(llm, "supports_image_input", False),
     )
     # caller_ctx 交给引擎：执行工具时按需下传（仅外部 MCP 工具消费，用于把调用方身份
     # 透传给第三方 server；是否真的发出去由每个 MCP 配置的 forward_context 决定）。

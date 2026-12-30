@@ -6,7 +6,7 @@ import time
 import pytest
 
 from app.agent.config import AgentConfig
-from app.agent.tools.base import BaseTool, ToolResult
+from app.agent.tools.base import BaseTool, ToolImage, ToolResult
 from app.agent.engine import AgentEngine, _tool_feedback_notice
 from app.agent.events import AgentEvent, EventBus, EventType
 from app.api.chat import _agent_event_to_sse, _resolve_parallel_tool_config
@@ -43,6 +43,33 @@ class _StructuredTool(BaseTool):
                 "kind": "dev.artoo.test.structured.v1",
                 "data": {"value": "kept"},
             },
+        )
+
+
+class _ImageResultTool(BaseTool):
+    @property
+    def name(self) -> str:
+        return "image_result"
+
+    @property
+    def description(self) -> str:
+        return "image result truncation test"
+
+    @property
+    def parameters(self) -> dict:
+        return {"type": "object", "properties": {}}
+
+    async def execute(self, args: dict) -> ToolResult:
+        return ToolResult(
+            success=True,
+            output="x" * 100,
+            images=[
+                ToolImage(
+                    data=b"\x89PNG\r\n\x1a\npayload",
+                    mime_type="image/png",
+                    name="preview.png",
+                )
+            ],
         )
 
 
@@ -345,6 +372,45 @@ def test_tool_registry_preserves_structured_content_when_text_is_truncated():
         "kind": "dev.artoo.test.structured.v1",
         "data": {"value": "kept"},
     }
+
+
+def test_tool_registry_preserves_images_when_text_is_truncated():
+    registry = ToolRegistry(max_tool_output_chars=10)
+    registry.register(_ImageResultTool())
+
+    result = asyncio.run(registry.execute("image_result", {}))
+
+    assert result.output.startswith("[...trunca")
+    assert len(result.images) == 1
+    assert result.images[0].data == b"\x89PNG\r\n\x1a\npayload"
+
+
+def test_tool_result_sse_exposes_image_metadata_without_payload():
+    event = AgentEvent(
+        EventType.TOOL_RESULT,
+        "session",
+        data={
+            "tool_call_id": "call_image",
+            "tool_name": "view_image",
+            "success": True,
+            "duration_ms": 42,
+            "files": [],
+            "image_count": 1,
+            "images": [{
+                "name": ".artoo/previews/page-1.png",
+                "mime_type": "image/png",
+            }],
+        },
+    )
+
+    payload = _agent_event_to_sse(event)
+
+    assert payload["image_count"] == 1
+    assert payload["images"] == [{
+        "name": ".artoo/previews/page-1.png",
+        "mime_type": "image/png",
+    }]
+    assert "data" not in payload["images"][0]
 
 
 def test_structured_feedback_is_included_in_tool_result_sse():

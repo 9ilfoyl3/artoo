@@ -131,6 +131,7 @@ def build_system_prompt_sections(
     skills: list[tuple[str, str]] | None = None,
     timezone_name: str | None = None,
     include_clock: bool = True,
+    supports_image_input: bool | None = None,
 ) -> dict[str, str]:
     """Build independently replaceable prompt sections, following Pi's layout."""
     kb_section = "\n".join(f"- {name}" for name in kb_names) if kb_names else "- None"
@@ -238,6 +239,26 @@ def build_system_prompt_sections(
             "not add an export or conversion step merely to inspect something the "
             "native application can already show or query.",
         ])
+        if supports_image_input is False:
+            sandbox_lines.append(
+                "- The current model configuration does not enable image input. Do not "
+                "claim visual inspection; use the strongest available programmatic "
+                "check. Image tool results will be replaced with an omission note."
+            )
+        elif supports_image_input is True and "view_image" in tool_set:
+            sandbox_lines.extend([
+                "- The current model is configured to inspect images. When visual "
+                "observation helps, have the script capture a screenshot or rendered "
+                "preview in the work directory, then call `view_image` on that path.",
+                "- Base the verification decision on the returned image together with "
+                "any programmatic checks; do not infer visual quality from source markup.",
+            ])
+        elif "view_image" in tool_set:
+            sandbox_lines.append(
+                "- When image input is available to the current model and the script can "
+                "produce a screenshot or rendered preview, inspect it through "
+                "`view_image`; otherwise use the strongest programmatic check."
+            )
     if "present_files" in tool_set:
         if not sandbox_lines:
             sandbox_lines.append("## Sandbox workspace")
@@ -311,6 +332,7 @@ def render_system_prompt(
     skills: list[tuple[str, str]] | None = None,
     timezone_name: str | None = None,
     include_clock: bool = True,
+    supports_image_input: bool | None = None,
 ) -> str:
     """Render the compact ReAct system prompt."""
     sections = build_system_prompt_sections(
@@ -321,6 +343,7 @@ def render_system_prompt(
         skills=skills,
         timezone_name=timezone_name,
         include_clock=include_clock,
+        supports_image_input=supports_image_input,
     )
     preamble = sections.pop("preamble")
     parts = [preamble]

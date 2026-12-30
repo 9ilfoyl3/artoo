@@ -9,6 +9,7 @@ answer-carrying tool.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -65,6 +66,40 @@ _KB_TOOL_NAMES = {"search_knowledge"}
 _KB_REDACTION_MARKER = "[Previous retrieval omitted — perform a fresh search.]"
 _TURN_CONTRACT_OPEN = "<response_contract>"
 _TURN_CONTRACT_CLOSE = "</response_contract>"
+
+
+def _image_url_block(image) -> dict:
+    encoded = base64.b64encode(image.data).decode("ascii")
+    return {
+        "type": "image_url",
+        "image_url": {"url": f"data:{image.mime_type};base64,{encoded}"},
+    }
+
+
+def _messages_without_image_payloads(messages: list[dict]) -> list[dict]:
+    """Replace inline image payloads before durable context storage."""
+    sanitized: list[dict] = []
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            sanitized.append(dict(message))
+            continue
+        parts: list[dict] = []
+        omitted = False
+        for part in content:
+            if isinstance(part, dict) and part.get("type") in {"image", "image_url"}:
+                omitted = True
+                continue
+            parts.append(dict(part) if isinstance(part, dict) else {"type": "text", "text": str(part)})
+        if omitted:
+            parts.append({
+                "type": "text",
+                "text": "[Tool image omitted from stored history.]",
+            })
+        sanitized_message = dict(message)
+        sanitized_message["content"] = parts
+        sanitized.append(sanitized_message)
+    return sanitized
 
 
 def _retry_delay_ms(attempt_index: int) -> int:
@@ -338,6 +373,7 @@ class AgentEngine:
                     self._config,
                     kb_names=kb_names,
                     available_tools=self._tool_registry.list_tools(),
+                    supports_image_input=self._config.supports_image_input,
                 )
             except Exception as exc:
                 logger.warning("[Agent] failed to render KB prompt: %s", exc)
@@ -575,12 +611,21 @@ class AgentEngine:
                 finish_reason=response.finish_reason,
             )
             rewrite_reminder_added = False
+            image_results: list[tuple[LLMToolCall, ToolResult]] = []
             for call, result, reminder in tool_results:
                 tool_content = (
                     result.output
                     if result.success
                     else (result.error or "Tool execution failed.")
                 )
+                if result.images:
+                    image_results.append((call, result))
+                    if not self._config.supports_image_input:
+                        tool_content += (
+                            f"\n\n[{len(result.images)} image result(s) omitted: the "
+                            "current model configuration does not enable image input. "
+                            "Use programmatic checks instead.]"
+                        )
                 retry_key = _feedback_retry_key(
                     call.function_name,
                     result.structured_content,
@@ -642,6 +687,19 @@ class AgentEngine:
                             ),
                         })
                         inventory_reminder_sent = True
+            if image_results and self._config.supports_image_input:
+                content: list[dict] = []
+                for call, result in image_results:
+                    content.append({
+                        "type": "text",
+                        "text": f"Images returned by tool {call.function_name}:",
+                    })
+                    content.extend(_image_url_block(image) for image in result.images)
+                messages.append({
+                    "role": "user",
+                    "content": content,
+                    "_artoo_tool_image_result": True,
+                })
             state.steps.append(step)
             state.current_round += 1
 
@@ -799,6 +857,7 @@ class AgentEngine:
                 self._config,
                 available_tools=self._tool_registry.list_tools(),
                 include_clock=False,
+                supports_image_input=self._config.supports_image_input,
             )
             messages: list[dict] = [
                 {"role": "system", "content": prompt},
@@ -938,6 +997,12 @@ class AgentEngine:
                 # 仅限工具结果通道，不改变模型上下文中真实的工具输出。
                 "output": result.output if result.success else (result.error or ""),
             }
+            if result.images:
+                event_data["image_count"] = len(result.images)
+                event_data["images"] = [
+                    {"name": image.name, "mime_type": image.mime_type}
+                    for image in result.images
+                ]
             if result.structured_content is not None:
                 event_data["structured_content"] = result.structured_content
             retrieval_audit = (result.data or {}).get("retrieval_audit")
@@ -1240,9 +1305,9 @@ class AgentEngine:
         stored = checkpoint.messages
         if stored and isinstance(stored[0], dict) and stored[0].get("role") == "system":
             stored = stored[1:]
-        return [dict(message) for message in stored] + [
+        return _messages_without_image_payloads([dict(message) for message in stored] + [
             dict(message) for message in incoming_history[cursor_index + 1 :]
-        ]
+        ])
 
     async def _save_checkpoint(
         self,
@@ -1270,7 +1335,8 @@ class AgentEngine:
             system_prompt.encode("utf-8")
         ).hexdigest()
         cursor = _message_cursor(messages[-1])
-        token_estimate = self._usage_tracker.estimate_current_tokens(messages)
+        stored_messages = _messages_without_image_payloads(messages)
+        token_estimate = self._usage_tracker.estimate_current_tokens(stored_messages)
         try:
             async with async_session() as session:
                 checkpoint = await session.scalar(
@@ -1284,14 +1350,14 @@ class AgentEngine:
                         session_id=session_id,
                         prompt_fingerprint=prompt_fingerprint,
                         cursor=cursor,
-                        messages=messages,
+                        messages=stored_messages,
                         prompt_tokens=token_estimate,
                     )
                     session.add(checkpoint)
                 else:
                     checkpoint.prompt_fingerprint = prompt_fingerprint
                     checkpoint.cursor = cursor
-                    checkpoint.messages = messages
+                    checkpoint.messages = stored_messages
                     checkpoint.prompt_tokens = token_estimate
                 await session.commit()
         except Exception as exc:  # noqa: BLE001 - checkpoint is an optimization

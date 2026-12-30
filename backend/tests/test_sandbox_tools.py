@@ -7,6 +7,7 @@ import pytest
 from app.agent.tools.base import ToolContext
 from app.agent.tools.sandbox_bash import SandboxBashTool
 from app.agent.tools.present_files import PresentFilesTool
+from app.agent.tools.view_image import ViewImageTool
 
 
 class FakeSandboxClient:
@@ -27,6 +28,9 @@ class FakeSandboxClient:
 
     async def read_artifact(self, **kwargs):
         return "report bytes"
+
+    async def read_work_file(self, **kwargs):
+        return b"\x89PNG\r\n\x1a\npayload"
 
 
 class FakeArtifactService:
@@ -220,3 +224,31 @@ async def test_sandbox_bash_coalesces_live_output_progress():
     assert result.success
     assert 1 <= len(output_events) <= 2
     assert "".join(event["chunk"] for event in output_events) == output
+
+
+@pytest.mark.asyncio
+async def test_view_image_returns_real_image_content():
+    result = await ViewImageTool(FakeSandboxClient()).execute(
+        {"path": ".artoo/previews/page.png"},
+        ctx=ToolContext(tenant_id="t1", subject_id="u1", session_id="s1"),
+    )
+
+    assert result.success
+    assert result.images[0].mime_type == "image/png"
+    assert result.images[0].data == b"\x89PNG\r\n\x1a\npayload"
+    assert result.images[0].name == ".artoo/previews/page.png"
+
+
+@pytest.mark.asyncio
+async def test_view_image_rejects_non_image_bytes():
+    class TextClient(FakeSandboxClient):
+        async def read_work_file(self, **kwargs):
+            return b"not an image"
+
+    result = await ViewImageTool(TextClient()).execute(
+        {"path": "notes.txt"},
+        ctx=ToolContext(tenant_id="t1", subject_id="u1", session_id="s1"),
+    )
+
+    assert not result.success
+    assert "unsupported image format" in result.error
