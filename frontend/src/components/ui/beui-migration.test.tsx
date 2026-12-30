@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -144,6 +144,27 @@ describe('beUI UI migration contracts', () => {
     })
     await userEvent.click(screen.getByRole('button', { name: '关闭对话框' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('preserves primitive children of non-title dialog content', () => {
+    const StringChildrenProbe = ({ children }: { children: ReactNode }) => (
+      <div data-testid="string-children-probe">
+        {typeof children === 'string' ? children : 'children-should-stay-string'}
+      </div>
+    )
+
+    render(
+      <Dialog open>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>切片预览</DialogTitle>
+          </DialogHeader>
+          <StringChildrenProbe>切片正文</StringChildrenProbe>
+        </DialogContent>
+      </Dialog>,
+    )
+
+    expect(screen.getByTestId('string-children-probe')).toHaveTextContent('切片正文')
   })
 
   it('keeps multi-select dropdown items open after toggling', async () => {

@@ -16,13 +16,15 @@ function textOf(node: ReactNode): string {
 }
 
 function decorateChildren(children: ReactNode): ReactNode {
-  return Children.map(children, (child) => {
+  let changed = false
+  const mapped = Children.map(children, (child) => {
     if (!isValidElement<Record<string, unknown>>(child)) return child
     const props = child.props
     const childNodes = props.children == null
       ? undefined
       : decorateChildren(props.children as ReactNode)
     if (child.type === DialogTitle) {
+      changed = true
       return (
         <DialogTitle id={(props.id as string | undefined) ?? TITLE_ID}>
           {childNodes}
@@ -30,15 +32,18 @@ function decorateChildren(children: ReactNode): ReactNode {
       )
     }
     if (child.type === DialogDescription) {
+      changed = true
       return (
         <DialogDescription id={(props.id as string | undefined) ?? DESCRIPTION_ID}>
           {childNodes}
         </DialogDescription>
       )
     }
-    if (childNodes === undefined) return child
+    if (childNodes === undefined || childNodes === props.children) return child
+    changed = true
     return <child.type {...props}>{childNodes}</child.type>
   })
+  return changed ? mapped : children
 }
 
 function findTitle(node: ReactNode): string {
