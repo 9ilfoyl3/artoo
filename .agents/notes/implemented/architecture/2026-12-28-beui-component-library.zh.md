@@ -93,7 +93,8 @@ Toast 的交互逻辑重复维护。
   之间增加间距（`mb-2.5`、`gap-2`）；知识库、智能体、模型三个选择器统一使用
   同一套下拉触发器样式。知识库与智能体选择器留在左侧工具栏，上下文占用圆环
   与模型选择器放到右侧、发送按钮之前（ring 在模型左边），`PromptInput` 新增
-  `trailingAction` 槽位承接圆环。
+  `trailingAction` 槽位承接圆环。输入框正文及高度测量镜像层使用
+  `text-base leading-7`（16px，比原先 14px 大一档）。
 - 旧的 `thoughts`、`toolCalls`、`agentSteps` 数据统一转换为同一份
   `AgentActivity` Trace，不再渲染已删除的 `ThinkingPanel`、`ToolCallsBlock`、
   `AgentStepsBlock` 或 `LegacyStepRow` SSE 卡片；回放历史会话时同样如此。

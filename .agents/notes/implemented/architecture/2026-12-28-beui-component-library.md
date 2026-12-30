@@ -124,7 +124,9 @@ import surface under `frontend/src/components/ui`:
   selectors. KB and agent-preset selectors stay on the leading side, while
   the context-usage ring and model selector sit on the trailing side before
   the send button (ring to the left of the model); `PromptInput` exposes a
-  `trailingAction` slot for the ring.
+  `trailingAction` slot for the ring. The textarea text and its height
+  measurement mirror use `text-base leading-7` (16px, one step above the
+  previous 14px).
 - Legacy `thoughts`, `toolCalls`, and `agentSteps` payloads are normalized
   into the same `AgentActivity` trace list instead of rendering the removed
   `ThinkingPanel`, `ToolCallsBlock`, `AgentStepsBlock`, or `LegacyStepRow`

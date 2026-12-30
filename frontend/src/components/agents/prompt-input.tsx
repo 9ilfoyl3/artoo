@@ -313,7 +313,7 @@ export function PromptInput({
       <div
         ref={measurementRef}
         aria-hidden="true"
-        className="pointer-events-none invisible absolute inset-x-2 top-0 whitespace-pre-wrap px-2 text-sm leading-6 [overflow-wrap:break-word]"
+        className="pointer-events-none invisible absolute inset-x-2 top-0 whitespace-pre-wrap px-2 text-base leading-7 [overflow-wrap:break-word]"
       >
         {`${currentValue}\u200b`}
       </div>
@@ -420,7 +420,7 @@ export function PromptInput({
         }}
         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
         onKeyDown={handleKeyDown}
-        className="scrollbar-hide block w-full resize-none overflow-y-auto bg-transparent px-2 pt-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/55"
+        className="scrollbar-hide block w-full resize-none overflow-y-auto bg-transparent px-2 pt-1.5 text-base leading-7 text-foreground outline-none placeholder:text-muted-foreground/55"
       />
 
       <div className="mt-2 flex min-h-8 items-center gap-1">
