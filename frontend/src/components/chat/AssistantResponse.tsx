@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import {
   Streamdown,
   type Components,
@@ -40,6 +40,8 @@ export interface AssistantResponseProps {
   streaming: boolean
   sources: CitationItem[]
   sourcePrefix: string
+  /** Rendered inside the response body, immediately before the action row. */
+  contentFooter?: ReactNode
   showFeedback?: boolean
   /** Hide the copy/retry/feedback action row (used for interleaved segments). */
   showActions?: boolean
@@ -136,6 +138,7 @@ export function AssistantResponse({
   streaming,
   sources,
   sourcePrefix,
+  contentFooter,
   showFeedback = false,
   showActions = true,
   feedback = null,
@@ -234,6 +237,7 @@ export function AssistantResponse({
           </Streamdown>
         ) : null}
       </div>
+      {contentFooter ? <div className="mt-3">{contentFooter}</div> : null}
     </StreamingResponse>
   )
 }

@@ -558,6 +558,11 @@ function AgentStreamContent({
               streaming={responseStatus === 'streaming'}
               sources={isLastBody ? sources : []}
               sourcePrefix={sourcePrefix}
+              contentFooter={
+                isLastBody && artifactModel
+                  ? <ArtifactCard model={artifactModel} />
+                  : null
+              }
               showFeedback={isLastBody && showFeedback}
               showActions={isLastBody}
               feedback={isLastBody ? feedback : null}
@@ -579,7 +584,7 @@ function AgentStreamContent({
           </div>
         )
       })}
-      {artifactModel ? <ArtifactCard model={artifactModel} /> : null}
+      {!lastBodyGroupId && artifactModel ? <ArtifactCard model={artifactModel} /> : null}
     </div>
   )
 }

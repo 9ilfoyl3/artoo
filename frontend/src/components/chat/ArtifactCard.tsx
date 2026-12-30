@@ -22,6 +22,8 @@ export interface ArtifactCardModel {
   error?: string
 }
 
+const PUBLISH_FAILED_MESSAGE = '文件发布失败，请重新生成或稍后重试。'
+
 function basename(path: string): string {
   const normalized = path.replace(/\\/g, '/')
   return normalized.split('/').filter(Boolean).pop() ?? normalized
@@ -214,15 +216,12 @@ export function ArtifactCard({ model }: { model: ArtifactCardModel }) {
                 </button>
               ) : null}
             </div>
-            {item.error ? (
-              <p className="px-2 pb-1 text-xs text-destructive">{item.error}</p>
-            ) : null}
           </div>
         )
       })}
 
-      {model.status === 'failed' && model.error && model.items.length === 0 ? (
-        <p className="px-2 pb-1 text-xs text-destructive">{model.error}</p>
+      {model.status === 'failed' ? (
+        <p className="px-2 pb-1 text-xs text-destructive">{PUBLISH_FAILED_MESSAGE}</p>
       ) : null}
     </div>
   )
