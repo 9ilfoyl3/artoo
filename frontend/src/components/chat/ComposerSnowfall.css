@@ -1,0 +1,135 @@
+.composer-snow {
+  --snow-bank: rgb(124 183 247);
+  --snow-shadow: rgb(35 91 158 / 0.24);
+  --snowflake-core: rgb(128 188 250);
+  --snowflake-mid: rgb(93 158 232);
+  --snowflake-edge: rgb(55 117 192 / 0.96);
+  --snowflake-glow: rgb(44 101 170 / 0.36);
+  --snow-fall-top: -40px;
+  --snow-fall-height: 47px;
+  --snow-fall-distance: 44px;
+
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dark .composer-snow {
+  --snow-bank: rgb(141 207 255);
+  --snow-shadow: rgb(1 8 20 / 0.6);
+  --snowflake-core: rgb(190 226 255);
+  --snowflake-mid: rgb(147 207 255);
+  --snowflake-edge: rgb(107 178 250 / 0.96);
+  --snowflake-glow: rgb(150 209 255 / 0.72);
+}
+
+.composer-snow--title-reach {
+  --snow-fall-top: -94px;
+  --snow-fall-height: 104px;
+  --snow-fall-distance: 100px;
+}
+
+.composer-snow__falling {
+  position: absolute;
+  top: var(--snow-fall-top);
+  right: 2%;
+  left: 2%;
+  height: var(--snow-fall-height);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 88%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 88%, transparent);
+}
+
+.composer-snow__flake {
+  position: absolute;
+  top: 0;
+  left: var(--snowflake-left);
+  width: var(--snowflake-size);
+  height: var(--snowflake-size);
+  border-radius: 999px;
+  border: 0.5px solid var(--snowflake-edge);
+  background: radial-gradient(
+    circle at 35% 30%,
+    var(--snowflake-core) 0 30%,
+    var(--snowflake-mid) 58%,
+    var(--snowflake-edge) 100%
+  );
+  box-shadow: 0 1px 2px var(--snowflake-glow);
+  opacity: 0;
+  animation: composer-snow-fall var(--snowflake-duration) linear var(--snowflake-delay) infinite;
+  will-change: transform, opacity;
+}
+
+.composer-snow__drift {
+  position: absolute;
+  top: -11px;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 18px;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px var(--snow-shadow));
+  transform-origin: center 50%;
+  animation:
+    composer-snow-drift-settle 720ms cubic-bezier(0.16, 1, 0.3, 1) both,
+    composer-snow-drift-breathe 9s ease-in-out 720ms infinite alternate;
+}
+
+.composer-snow__drift-base {
+  fill: var(--snow-bank);
+}
+
+@keyframes composer-snow-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.72);
+  }
+  12% {
+    opacity: calc(var(--snowflake-opacity) + 0.14);
+  }
+  80% {
+    opacity: calc(var(--snowflake-opacity) + 0.14);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--snowflake-drift), var(--snow-fall-distance), 0) scale(1);
+  }
+}
+
+@keyframes composer-snow-drift-settle {
+  from {
+    transform: translateY(3px) scaleY(0.42);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+@keyframes composer-snow-drift-breathe {
+  from {
+    transform: translateY(0) scaleY(1);
+  }
+  to {
+    transform: translateY(-0.25px) scaleY(1.028);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-snow__falling {
+    display: none;
+  }
+
+  .composer-snow__drift {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .composer-snow__falling {
+    right: 1%;
+    left: 1%;
+  }
+}

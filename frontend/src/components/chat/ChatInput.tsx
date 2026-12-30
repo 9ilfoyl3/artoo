@@ -13,6 +13,7 @@ import {
 import { SPRING_SWAP } from '@/lib/ease'
 import KbSelectionList from '@/components/chat/KbSelectionList'
 import KbSelector from '@/components/chat/KbSelector'
+import ComposerSnowfall from '@/components/chat/ComposerSnowfall'
 import SessionFileList, { type PendingSessionFile } from '@/components/chat/SessionFileList'
 import TaskList, { type TaskListItem } from '@/components/chat/TaskList'
 import type { AgentPresetItem, AvailableSkillItem, SessionFileResponse } from '@/lib/api'
@@ -263,35 +264,38 @@ function ChatInput({
   const composer = (
     <div className="relative" onPaste={handlePaste}>
       {fileListSlot}
-      <PromptInput
-        value={input}
-        onValueChange={onInputChange}
-        models={models}
-        model={selectedModel}
-        onModelChange={onModelChange}
-        commands={commands}
-        actions={actions}
-        onAction={(action) => {
-          if (action === 'upload') fileInputRef.current?.click()
-        }}
-        leadingAction={leadingAction}
-        trailingAction={trailingAction}
-        loading={isStreaming}
-        onSubmit={(value) => onSend(value)}
-        onStop={onStop}
-        minRows={centered ? 3 : 2}
-        maxRows={centered ? 7 : 5}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        labels={{
-          addToPrompt: '添加文件',
-          chooseModel: selectedModelName || '模型',
-          send: '发送',
-          stop: '停止输出',
-          placeholder,
-        }}
-        className="!bg-card shadow-sm"
-      />
+      <div className="relative">
+        <PromptInput
+          value={input}
+          onValueChange={onInputChange}
+          models={models}
+          model={selectedModel}
+          onModelChange={onModelChange}
+          commands={commands}
+          actions={actions}
+          onAction={(action) => {
+            if (action === 'upload') fileInputRef.current?.click()
+          }}
+          leadingAction={leadingAction}
+          trailingAction={trailingAction}
+          loading={isStreaming}
+          onSubmit={(value) => onSend(value)}
+          onStop={onStop}
+          minRows={centered ? 3 : 2}
+          maxRows={centered ? 7 : 5}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          labels={{
+            addToPrompt: '添加文件',
+            chooseModel: selectedModelName || '模型',
+            send: '发送',
+            stop: '停止输出',
+            placeholder,
+          }}
+          className="!bg-card shadow-sm"
+        />
+        <ComposerSnowfall centered={centered} />
+      </div>
       <input
         ref={fileInputRef}
         type="file"
