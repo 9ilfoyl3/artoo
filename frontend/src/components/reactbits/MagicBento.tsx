@@ -28,8 +28,11 @@ export interface MagicBentoProps {
 
 const DEFAULT_PARTICLE_COUNT = 12
 const DEFAULT_SPOTLIGHT_RADIUS = 300
-const DEFAULT_GLOW_COLOR = '39, 255, 132'
+const DEFAULT_GLOW_COLOR = 'var(--primary)'
 const MOBILE_BREAKPOINT = 768
+
+const colorWithAlpha = (color: string, alpha: string) =>
+  `color-mix(in srgb, ${color} ${alpha}, transparent)`
 
 const createParticleElement = (x: number, y: number, color: string = DEFAULT_GLOW_COLOR): HTMLDivElement => {
   const el = document.createElement('div')
@@ -39,8 +42,8 @@ const createParticleElement = (x: number, y: number, color: string = DEFAULT_GLO
     width: 4px;
     height: 4px;
     border-radius: 50%;
-    background: rgba(${color}, 1);
-    box-shadow: 0 0 6px rgba(${color}, 0.6);
+    background: ${color};
+    box-shadow: 0 0 6px ${colorWithAlpha(color, '60%')};
     pointer-events: none;
     z-index: 100;
     left: ${x}px;
@@ -217,7 +220,7 @@ const ParticleCard: React.FC<{
         width: ${maxDistance * 2}px;
         height: ${maxDistance * 2}px;
         border-radius: 50%;
-        background: radial-gradient(circle, rgba(${glowColor}, 0.4) 0%, rgba(${glowColor}, 0.2) 30%, transparent 70%);
+        background: radial-gradient(circle, ${colorWithAlpha(glowColor, '40%')} 0%, ${colorWithAlpha(glowColor, '20%')} 30%, transparent 70%);
         left: ${x - maxDistance}px;
         top: ${y - maxDistance}px;
         pointer-events: none;
@@ -274,11 +277,11 @@ const GlobalSpotlight: React.FC<{
       border-radius: 50%;
       pointer-events: none;
       background: radial-gradient(circle,
-        rgba(${glowColor}, 0.15) 0%,
-        rgba(${glowColor}, 0.08) 15%,
-        rgba(${glowColor}, 0.04) 25%,
-        rgba(${glowColor}, 0.02) 40%,
-        rgba(${glowColor}, 0.01) 65%,
+        ${colorWithAlpha(glowColor, '15%')} 0%,
+        ${colorWithAlpha(glowColor, '8%')} 15%,
+        ${colorWithAlpha(glowColor, '4%')} 25%,
+        ${colorWithAlpha(glowColor, '2%')} 40%,
+        ${colorWithAlpha(glowColor, '1%')} 65%,
         transparent 70%
       );
       z-index: 200;
@@ -406,8 +409,8 @@ const MagicBento: React.FC<MagicBentoProps> = ({
             inset: 0;
             padding: 1.5px;
             background: radial-gradient(var(--glow-radius) circle at var(--glow-x) var(--glow-y),
-                rgba(${glowColor}, calc(var(--glow-intensity) * 0.8)) 0%,
-                rgba(${glowColor}, calc(var(--glow-intensity) * 0.4)) 30%,
+                ${colorWithAlpha(glowColor, 'calc(var(--glow-intensity) * 80%)')} 0%,
+                ${colorWithAlpha(glowColor, 'calc(var(--glow-intensity) * 40%)')} 30%,
                 transparent 60%);
             border-radius: inherit;
             -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -420,13 +423,13 @@ const MagicBento: React.FC<MagicBentoProps> = ({
             z-index: 1;
           }
           .card--border-glow:hover {
-            box-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 30px rgba(${glowColor}, 0.2);
+            box-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 30px ${colorWithAlpha(glowColor, '20%')};
           }
           .particle::before {
             content: '';
             position: absolute;
             top: -2px; left: -2px; right: -2px; bottom: -2px;
-            background: rgba(${glowColor}, 0.2);
+            background: ${colorWithAlpha(glowColor, '20%')};
             border-radius: 50%;
             z-index: -1;
           }

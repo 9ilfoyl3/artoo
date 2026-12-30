@@ -12,7 +12,7 @@ interface GradientTextProps {
 export default function GradientText({
   children,
   className = '',
-  colors = ['#65bd43', '#3b82f6', '#22c55e', '#65bd43'],
+  colors = ['var(--primary)', 'var(--chart-2)', 'var(--chart-3)', 'var(--primary)'],
   animationSpeed = 8,
 }: GradientTextProps) {
   const gradientStyle = {

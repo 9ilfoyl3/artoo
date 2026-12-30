@@ -4,13 +4,12 @@ import {
   ArrowRight,
   Workflow,
 } from 'lucide-react'
-import Lightfall from '@/components/reactbits/Lightfall'
-import ShinyText from '@/components/reactbits/ShinyText'
-import RotatingText from '@/components/reactbits/RotatingText'
+import Heatwave from '@/components/reactbits/Heatwave'
 import AgentDemo from '@/components/reactbits/AgentDemo'
 import StarBorder from '@/components/reactbits/StarBorder'
 import GradientText from '@/components/reactbits/GradientText'
 import MagicBento, { type BentoCardData } from '@/components/reactbits/MagicBento'
+import ScrollRevealText from '@/components/ScrollRevealText'
 import SiteNav from '@/components/SiteNav'
 
 // GitHub 仓库地址（按需替换为真实仓库）
@@ -66,73 +65,51 @@ const BENTO_CARDS: BentoCardData[] = [
   },
 ]
 
-// Hero 标题轮播文案：让 Artoo ___
-const HERO_PHRASES = [
-  '自己去检索',
-  '自主编排工具',
-  '先取证据再作答',
-  '读懂你的文档',
-  '构建知识图谱',
-  '沉淀团队知识',
-]
-
 export default function Landing() {
   return (
-    <div className="relative min-h-screen overflow-x-hidden bg-[#070708] text-white">
+    <div className="relative min-h-screen overflow-x-clip bg-[#070708] text-white">
       <SiteNav className="absolute inset-x-0 top-0" />
 
       {/* Hero 区 */}
-      <section className="relative flex min-h-screen items-center justify-center overflow-hidden px-6">
-        {/* Lightfall 动态背景 */}
+      <section className="relative flex min-h-svh flex-col overflow-hidden px-6 pb-10 pt-24">
+        {/* Heatwave 动态背景 */}
         <div className="absolute inset-0">
-          <Lightfall
-            colors={['#27ff84', '#0affe3', '#27ff84']}
-            backgroundColor="#0affe3"
-            speed={0.6}
-            streakCount={3}
-            glow={1.1}
-            zoom={1.3}
-            backgroundGlow={0.1}
-            mouseInteraction
-            mouseRadius={0.2}
+          <Heatwave
+            colors={['#172a45', '#2f71e3', '#8fb3ff']}
+            source="center"
+            spread={4}
+            stretch={1.2}
+            fill={0}
+            tilt={-6}
+            spacing={2.1}
+            heat={1.3}
+            haze={0.44}
+            grain={0.27}
+            speed={0.4}
+            shimmer={1.3}
           />
         </div>
         {/* 底部渐隐 */}
         <div className="absolute inset-x-0 bottom-0 h-40 bg-linear-to-t from-[#070708] to-transparent" />
 
-        <div className="relative z-10 mx-auto max-w-4xl text-center">
-          <a
-            href={GITHUB_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="mb-8 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-sm backdrop-blur-sm transition-colors hover:bg-white/10"
-          >
-            <span className="flex h-2 w-2 rounded-full bg-[#65bd43]" />
-            <ShinyText text="开源 · MIT License · 可私有化部署" speed={4} />
-          </a>
-
-          <h1 className="text-5xl font-semibold leading-[1.1] tracking-tight sm:text-6xl md:text-7xl">
-            让 <span className="font-serif font-semibold">Artoo</span>
-            <br />
-            <RotatingText texts={HERO_PHRASES} interval={2600} />
+        <div className="relative z-10 flex flex-1 items-center justify-center">
+          <h1 className="font-serif text-[clamp(5.5rem,14vw,10rem)] font-bold leading-none tracking-[-0.06em] text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.35)]">
+            Artoo
           </h1>
+        </div>
 
-          <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-white/60 sm:text-lg">
-            <span className="font-serif font-semibold">Artoo</span> 以 ReAct Agent 为核心，让大模型自主编排关键词检索、语义检索、知识图谱、深度阅读、网页搜索与
-            MCP 工具，构建"先检索证据、再作答"的可追溯问答体验。
-          </p>
-
-          <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
-            <Link
-              to="/login"
-              className="group flex items-center gap-2 rounded-2xl bg-white px-7 py-[15px] text-sm font-medium text-black shadow-lg transition-all hover:bg-white/90"
-            >
-              开始使用
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
-            </Link>
-          </div>
+        <div className="relative z-10 flex w-full flex-wrap items-center justify-center gap-3">
+          <Link
+            to="/login"
+            className="group inline-flex h-12 items-center justify-center gap-2 rounded-full bg-white px-7 text-sm font-medium text-black shadow-lg transition-colors hover:bg-white/90"
+          >
+            开始使用
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+          </Link>
         </div>
       </section>
+
+      <ScrollRevealText text="让每一个复杂问题，都沿着可验证的证据，抵达值得信赖的答案。" />
 
       {/* Live Agent 演示 */}
       <AgentDemo />
@@ -140,7 +117,7 @@ export default function Landing() {
       {/* 能力 + ReAct 循环（Magic Bento） */}
       <section className="relative mx-auto max-w-6xl px-6 py-24">
         <div className="mb-16 text-center">
-          <p className="mb-3 flex items-center justify-center gap-2 text-sm font-medium uppercase tracking-widest text-[#65bd43]">
+          <p className="mb-3 flex items-center justify-center gap-2 text-sm font-medium uppercase tracking-widest text-primary">
             <Workflow className="h-4 w-4" />
             Core Capabilities
           </p>
@@ -151,7 +128,7 @@ export default function Landing() {
 
         <MagicBento
           cards={BENTO_CARDS}
-          glowColor="39, 255, 132"
+          glowColor="var(--primary)"
           enableTilt
           enableMagnetism
           enableStars
@@ -165,7 +142,10 @@ export default function Landing() {
       <section className="relative px-6 py-16">
         <div className="mx-auto max-w-3xl text-center">
           <h2 className="text-3xl font-semibold tracking-tight sm:text-5xl">
-            <GradientText animationSpeed={7} colors={['#65bd43', '#22c55e', '#3b82f6', '#65bd43']}>
+            <GradientText
+              animationSpeed={7}
+              colors={['var(--primary)', 'var(--chart-2)', 'var(--chart-3)', 'var(--primary)']}
+            >
               和我们一起共建
             </GradientText>
           </h2>
@@ -175,7 +155,14 @@ export default function Landing() {
             变得更好。
           </p>
           <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
-            <StarBorder as="a" href={GITHUB_URL} target="_blank" rel="noreferrer" color="#65bd43" speed="5s">
+            <StarBorder
+              as="a"
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noreferrer"
+              color="var(--primary)"
+              speed="5s"
+            >
               <span className="flex items-center gap-2 font-medium">
                 <Github className="h-5 w-5" />
                 Contribute Now

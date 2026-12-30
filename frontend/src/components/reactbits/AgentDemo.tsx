@@ -92,7 +92,7 @@ function StepRow({ step }: { step: Step }) {
   if (step.kind === 'user') {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[80%] rounded-2xl rounded-tr-sm bg-[#3b82f6] px-4 py-2.5 text-sm text-white shadow-lg">
+        <div className="max-w-[80%] rounded-2xl rounded-tr-sm bg-primary px-4 py-2.5 text-sm text-primary-foreground shadow-lg">
           {step.text}
         </div>
       </div>
@@ -100,7 +100,7 @@ function StepRow({ step }: { step: Step }) {
   }
   if (step.kind === 'info') {
     return (
-      <div className="flex items-center gap-2 border-b border-white/5 pb-2 text-sm text-[#65bd43]">
+      <div className="flex items-center gap-2 border-b border-white/5 pb-2 text-sm text-primary">
         <Sparkles className="h-4 w-4 shrink-0" />
         <span>{step.text}</span>
       </div>
@@ -118,7 +118,7 @@ function StepRow({ step }: { step: Step }) {
     const Icon = TOOL_ICONS[step.icon]
     return (
       <div className="flex items-center gap-3 rounded-lg border border-white/8 bg-white/3 px-3 py-2.5">
-        <Icon className="h-4 w-4 shrink-0 animate-[toolSpin_0.5s_ease] text-[#27ff84]" />
+        <Icon className="h-4 w-4 shrink-0 animate-[toolSpin_0.5s_ease] text-primary" />
         <div className="min-w-0">
           <span className="font-mono text-xs font-medium text-white/90">{step.label}</span>
           <p className="truncate text-xs text-white/45">{step.detail}</p>
@@ -129,7 +129,7 @@ function StepRow({ step }: { step: Step }) {
   if (step.kind === 'result') {
     return (
       <div className="flex items-center gap-2 pl-1 text-xs text-white/45">
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#65bd43]/70" />
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary/70" />
         <span>{step.text}</span>
       </div>
     )
@@ -137,7 +137,7 @@ function StepRow({ step }: { step: Step }) {
   // answer
   return (
     <div className="flex justify-start">
-      <div className="max-w-[88%] rounded-2xl rounded-tl-sm border border-[#27ff84]/25 bg-[#27ff84]/8 px-4 py-3 text-sm leading-relaxed text-white/90">
+      <div className="max-w-[88%] rounded-2xl rounded-tl-sm border border-primary/25 bg-primary/8 px-4 py-3 text-sm leading-relaxed text-white/90">
         {step.text}
       </div>
     </div>
@@ -181,7 +181,7 @@ export default function AgentDemo() {
     <section className="relative border-y border-white/5 bg-white/2 py-24">
       <div className="mx-auto max-w-6xl px-6">
         <div className="mb-14 text-center">
-          <p className="mb-3 flex items-center justify-center gap-2 text-sm font-medium uppercase tracking-widest text-[#65bd43]">
+          <p className="mb-3 flex items-center justify-center gap-2 text-sm font-medium uppercase tracking-widest text-primary">
             <Sparkles className="h-4 w-4" />
             Live Agent
           </p>
@@ -200,7 +200,7 @@ export default function AgentDemo() {
             <div className="relative">
               {/* 滑动高亮条：按激活技能 index 平移 */}
               <span
-                className="pointer-events-none absolute left-0 right-0 h-9 rounded-md bg-[#27ff84]/10 transition-all duration-500 ease-out"
+                className="pointer-events-none absolute left-0 right-0 h-9 rounded-md bg-primary/10 transition-all duration-500 ease-out"
                 style={{ transform: `translateY(${activeIndex * 36}px)`, opacity: activeIndex < 0 ? 0 : 1 }}
               />
               <ul className="relative space-y-0">
@@ -216,14 +216,14 @@ export default function AgentDemo() {
                       >
                         <FolderIcon
                           className={`h-4 w-4 shrink-0 transition-colors duration-300 ${
-                            active ? 'text-[#27ff84]' : 'text-white/45'
+                            active ? 'text-primary' : 'text-white/45'
                           }`}
                         />
                         <span className={active ? 'font-medium' : ''}>{skill.name}</span>
                       </div>
                       {active && (
                         <div className="ml-4 flex animate-[agentFade_0.4s_ease] items-center gap-2 px-2 py-1 text-sm text-white/70">
-                          <FileText className="h-4 w-4 shrink-0 text-[#27ff84]" />
+                          <FileText className="h-4 w-4 shrink-0 text-primary" />
                           <span className="font-mono text-xs">SKILL.md</span>
                         </div>
                       )}
@@ -238,7 +238,7 @@ export default function AgentDemo() {
           <div className="flex h-[520px] flex-col overflow-hidden rounded-2xl border border-white/8 bg-[#0a0f15]/60">
             {/* 头部 */}
             <div className="flex items-center gap-2 border-b border-white/8 px-5 py-3.5">
-              <span className="flex h-2 w-2 rounded-full bg-[#27ff84]" />
+              <span className="flex h-2 w-2 rounded-full bg-primary" />
               <span className="text-sm font-medium text-white/80">
                 <span className="font-serif font-semibold">Artoo</span> Agent
               </span>

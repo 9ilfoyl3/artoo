@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/feature/2026-12-30-landing-heatwave-background.md .agents/notes/implemented/feature/2026-12-30-landing-heatwave-background.zh.md
+2026-12-30-landing-heatwave-background.md: 3161ac66d12beac1764e9e531ea1d61c4e6e3b63
+2026-12-30-landing-heatwave-background.zh.md: dd76f320b1514614ef23c7fade389de0f3df23d3
