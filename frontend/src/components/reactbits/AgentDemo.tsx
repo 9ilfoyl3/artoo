@@ -1,277 +1,416 @@
 import { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion, useInView, useReducedMotion } from 'motion/react'
 import {
-  Folder,
-  FolderOpen,
-  FileText,
-  Brain,
-  Search,
-  Regex,
-  BookOpen,
-  Globe,
-  Sparkles,
-  CheckCircle2,
-  Send,
+  BrainCircuit,
+  Check,
+  CircleDot,
+  Eye,
+  FileSpreadsheet,
+  PackageCheck,
+  Wrench,
 } from 'lucide-react'
+import { EASE_OUT } from '@/lib/ease'
 
-// 左侧技能列表（贴合 Artoo 预置 Skills）。id 用于与对话脚本联动高亮。
-const SKILLS = [
-  { id: 'document-analyzer', name: 'document-analyzer' },
-  { id: 'comparison-analyst', name: 'comparison-analyst' },
-  { id: 'citation-generator', name: 'citation-generator' },
-  { id: 'table-extractor', name: 'table-extractor' },
-  { id: 'meeting-summarizer', name: 'meeting-summarizer' },
+type Stage = 0 | 1 | 2 | 3 | 4 | 5
+type TraceKind = 'think' | 'act' | 'observe' | 'deliver'
+
+interface ToolCall {
+  name: string
+  detail: string
+  meta: string
+}
+
+interface TraceEvent {
+  at: Stage
+  kind: TraceKind
+  title: string
+  note?: string
+  calls?: ToolCall[]
+}
+
+const PHASES = ['规划', '取证', '执行', '交付'] as const
+
+const TRACE_EVENTS: TraceEvent[] = [
+  {
+    at: 1,
+    kind: 'think',
+    title: '先确认材料范围，再定位需要对比的付款条款。',
+    note: 'todo_write · 3 个检查项',
+  },
+  {
+    at: 2,
+    kind: 'act',
+    title: '并行启动三项只读调用，同时维护任务清单。',
+    calls: [
+      {
+        name: 'list_documents',
+        detail: '定位 2 份协议与 1 份成本表',
+        meta: '3 documents',
+      },
+      {
+        name: 'search_knowledge',
+        detail: 'hybrid · Dense / Sparse / BM25 / Graph',
+        meta: '12 evidence',
+      },
+      {
+        name: 'read_skill',
+        detail: 'contract-review',
+        meta: 'progressive disclosure',
+      },
+    ],
+  },
+  {
+    at: 3,
+    kind: 'observe',
+    title: '付款周期和年度上限发生变化，但成本影响还缺数据。',
+    note: '决定继续执行，不提前作答',
+  },
+  {
+    at: 4,
+    kind: 'act',
+    title: '调用沙箱计算影响，并生成可交付的差异清单。',
+    calls: [
+      {
+        name: 'bash',
+        detail: 'python generate_review.py',
+        meta: 'outputs/续约条款差异审查.xlsx',
+      },
+    ],
+  },
+  {
+    at: 5,
+    kind: 'deliver',
+    title: '发布产物，再提交带引用的最终结论。',
+    calls: [
+      {
+        name: 'present_files',
+        detail: '续约条款差异审查.xlsx',
+        meta: 'artifact · v1',
+      },
+    ],
+  },
 ]
 
-// 对话脚本：模拟一次完整 ReAct 检索循环（结合 Artoo 真实工具/技能/事件）
-type Step =
-  | { kind: 'user'; text: string }
-  | { kind: 'info'; text: string }
-  | { kind: 'thought'; text: string }
-  | {
-      kind: 'tool'
-      icon: 'search' | 'regex' | 'read' | 'web' | 'skill'
-      label: string
-      detail: string
-      skill?: string // 触发/高亮的技能 id
-    }
-  | { kind: 'result'; text: string }
-  | { kind: 'answer'; text: string }
+const ICONS: Record<TraceKind, typeof BrainCircuit> = {
+  think: BrainCircuit,
+  act: Wrench,
+  observe: Eye,
+  deliver: PackageCheck,
+}
 
-const SCRIPT: Step[] = [
-  { kind: 'user', text: '对比两版产品需求文档的差异，并标注引用来源' },
-  { kind: 'info', text: '匹配到 2 个技能：document-analyzer、comparison-analyst' },
-  { kind: 'thought', text: '先评估任务：需读取两份文档并逐节对比，加载技能获取分析方法。' },
-  {
-    kind: 'tool',
-    icon: 'skill',
-    label: 'read_skill',
-    detail: '加载 comparison-analyst/SKILL.md',
-    skill: 'comparison-analyst',
-  },
-  {
-    kind: 'tool',
-    icon: 'search',
-    label: 'search_knowledge',
-    detail: 'query="产品需求 V1 V2 变更" · hybrid 三路召回',
-  },
-  { kind: 'result', text: 'RRF 融合 + Rerank 命中 12 个子块，父块扩展为 5 段上下文' },
-  { kind: 'tool', icon: 'regex', label: 'search_knowledge', detail: 'mode="keyword" 精确定位变更点' },
-  { kind: 'thought', text: '已锁定 3 处关键差异，深读对应父块确认细节与出处。' },
-  {
-    kind: 'tool',
-    icon: 'read',
-    label: 'read_document',
-    detail: 'doc="PRD_V2.docx" 顺序精读第 3-4 节',
-  },
-  { kind: 'result', text: '提取到差异明细与对应 chunk 编号，可生成引用' },
-  {
-    kind: 'tool',
-    icon: 'skill',
-    label: 'read_skill',
-    detail: '加载 citation-generator 规范化引用格式',
-    skill: 'citation-generator',
-  },
-  {
-    kind: 'answer',
-    text: '两版共 3 处主要差异：①新增「离线部署」需求 ②删除旧鉴权方案 ③调整 SLA 至 99.9%。已附引用来源 [PRD_V2 §3.2] [PRD_V1 §2.1]。',
-  },
-]
+function TraceItem({
+  event,
+  visible,
+  reduceMotion,
+}: {
+  event: TraceEvent
+  visible: boolean
+  reduceMotion: boolean
+}) {
+  const Icon = ICONS[event.kind]
 
-// 默认激活的技能（仅一个）
-const DEFAULT_SKILL = 'document-analyzer'
-
-const TOOL_ICONS = {
-  search: Search,
-  regex: Regex,
-  read: BookOpen,
-  web: Globe,
-  skill: Sparkles,
-} as const
-
-function StepRow({ step }: { step: Step }) {
-  if (step.kind === 'user') {
-    return (
-      <div className="flex justify-end">
-        <div className="max-w-[80%] rounded-2xl rounded-tr-sm bg-primary px-4 py-2.5 text-sm text-primary-foreground shadow-lg">
-          {step.text}
-        </div>
-      </div>
-    )
-  }
-  if (step.kind === 'info') {
-    return (
-      <div className="flex items-center gap-2 border-b border-white/5 pb-2 text-sm text-primary">
-        <Sparkles className="h-4 w-4 shrink-0" />
-        <span>{step.text}</span>
-      </div>
-    )
-  }
-  if (step.kind === 'thought') {
-    return (
-      <div className="flex items-start gap-2 text-sm text-white/55">
-        <Brain className="mt-0.5 h-4 w-4 shrink-0 text-white/35" />
-        <span className="italic">{step.text}</span>
-      </div>
-    )
-  }
-  if (step.kind === 'tool') {
-    const Icon = TOOL_ICONS[step.icon]
-    return (
-      <div className="flex items-center gap-3 rounded-lg border border-white/8 bg-white/3 px-3 py-2.5">
-        <Icon className="h-4 w-4 shrink-0 animate-[toolSpin_0.5s_ease] text-primary" />
-        <div className="min-w-0">
-          <span className="font-mono text-xs font-medium text-white/90">{step.label}</span>
-          <p className="truncate text-xs text-white/45">{step.detail}</p>
-        </div>
-      </div>
-    )
-  }
-  if (step.kind === 'result') {
-    return (
-      <div className="flex items-center gap-2 pl-1 text-xs text-white/45">
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-        <span>{step.text}</span>
-      </div>
-    )
-  }
-  // answer
   return (
-    <div className="flex justify-start">
-      <div className="max-w-[88%] rounded-2xl rounded-tl-sm border border-primary/25 bg-primary/8 px-4 py-3 text-sm leading-relaxed text-white/90">
-        {step.text}
+    <AnimatePresence initial={false}>
+      {visible ? (
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.38, ease: EASE_OUT }}
+          className="relative pl-10"
+        >
+          <span className="absolute left-0 top-0 flex size-7 items-center justify-center bg-[#0a0d14] text-[var(--chart-3)]">
+            <Icon className="size-3.5" strokeWidth={1.8} />
+          </span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--chart-3)]">
+              {event.kind}
+            </span>
+            {event.note ? <span className="text-xs text-white/55">{event.note}</span> : null}
+          </div>
+          <p className="mt-1.5 text-sm leading-6 text-white/82">{event.title}</p>
+          {event.calls ? (
+            <div
+              className={
+                event.calls.length > 1
+                  ? 'mt-3 grid gap-2 sm:grid-cols-3'
+                  : 'mt-3 rounded-xl bg-white/[0.03] px-3 py-2.5'
+              }
+            >
+              {event.calls.map((call) => (
+                <div
+                  key={call.name}
+                  className={
+                    event.calls && event.calls.length > 1
+                      ? 'rounded-xl bg-white/[0.03] px-3 py-3'
+                      : ''
+                  }
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <code className="font-mono text-[11px] text-white/78">{call.name}</code>
+                    <span className="shrink-0 font-mono text-[11px] text-[var(--chart-3)]">
+                      {call.meta}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-5 text-white/56">{call.detail}</p>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  )
+}
+
+function OutputPanel({
+  stage,
+  reduceMotion,
+}: {
+  stage: Stage
+  reduceMotion: boolean
+}) {
+  const pendingLabels = [
+    '正在理解任务',
+    '正在规划检索路径',
+    '正在并行取证',
+    '正在深读与执行',
+    '正在整理并发布产物',
+  ]
+  const waiting = stage < 5
+
+  return (
+    <div className="relative flex min-h-[560px] flex-col overflow-hidden rounded-[28px] border border-white/8 bg-[#0b0f17]/72 p-5 sm:p-6">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(70% 55% at 80% 0%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 72%)',
+        }}
+      />
+      <div className="relative flex items-center justify-between">
+        <span className="text-xs font-medium uppercase tracking-[0.18em] text-white/55">
+          Output
+        </span>
+        <span className="rounded-full bg-white/[0.05] px-2.5 py-1 font-mono text-[11px] text-white/52">
+          SIMULATED
+        </span>
       </div>
+
+      <AnimatePresence mode="wait">
+        {waiting ? (
+          <motion.div
+            key="pending"
+            initial={reduceMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={reduceMotion ? undefined : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.25, ease: EASE_OUT }}
+            className="relative flex flex-1 flex-col items-center justify-center text-center"
+          >
+            <span className="relative flex size-16 items-center justify-center rounded-full border border-primary/20 bg-primary/8">
+              <span className="absolute inset-2 rounded-full border border-primary/15" />
+              <CircleDot className="size-5 text-primary" strokeWidth={1.7} />
+            </span>
+            <p className="mt-6 font-serif text-3xl text-white/86">证据正在归位。</p>
+            <p className="mt-3 text-sm text-white/58">
+              {pendingLabels[Math.min(stage, pendingLabels.length - 1)]}
+            </p>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="answer"
+            initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.42, ease: EASE_OUT }}
+            className="relative flex flex-1 flex-col pt-8"
+          >
+            <div className="flex items-center gap-2 text-xs text-[var(--chart-3)]">
+              <span className="flex size-5 items-center justify-center rounded-full bg-primary/12">
+                <Check className="size-3" strokeWidth={2} />
+              </span>
+              引用与产物已核对
+            </div>
+            <h3 className="mt-5 font-serif text-4xl leading-[1.12] tracking-[-0.03em] text-white">
+              付款条款发生变化，
+              <span className="text-white/42">两项例外需要确认。</span>
+            </h3>
+            <p className="mt-5 text-sm leading-7 text-white/58">
+              付款周期由 45 天延长至 60 天，年度采购上限由 ¥860 万提高到 ¥930 万。
+            </p>
+            <div className="mt-5 flex flex-wrap gap-2">
+              {['续约协议 V4 §4.2', '补充协议 §2.1', '成本表 · 行 18'].map((source) => (
+                <span
+                  key={source}
+                  className="rounded-full border border-[var(--chart-3)]/20 bg-[var(--chart-3)]/7 px-3 py-1 text-[11px] text-[var(--chart-3)]"
+                >
+                  {source}
+                </span>
+              ))}
+            </div>
+
+            <div className="mt-auto pt-10">
+              <div className="rounded-2xl bg-white/[0.04] p-4">
+                <div className="flex items-center gap-3">
+                  <span className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <FileSpreadsheet className="size-5" strokeWidth={1.7} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-white/88">
+                      续约条款差异审查.xlsx
+                    </span>
+                    <span className="mt-1 block text-xs text-white/56">XLSX · 18 KB · v1</span>
+                  </span>
+                </div>
+                <div className="mt-4 flex items-center justify-between border-t border-white/6 pt-3 text-xs">
+                  <span className="text-white/56">3 个来源 · 5 条证据</span>
+                  <span className="text-[var(--chart-3)]">已发布</span>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
 
 export default function AgentDemo() {
-  const [visible, setVisible] = useState(0)
-  const scrollRef = useRef<HTMLDivElement>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const inView = useInView(sectionRef, { once: true, amount: 0.2 })
+  const reduceMotion = useReducedMotion() ?? false
+  const [stage, setStage] = useState<Stage>(0)
 
-  // 逐条推进，播放到结尾后停顿再循环（无暂停，一直播放）
   useEffect(() => {
-    const atEnd = visible >= SCRIPT.length
-    const delay = atEnd ? 2800 : visible === 0 ? 600 : 1100
-    const timer = setTimeout(() => {
-      setVisible((v) => (v >= SCRIPT.length ? 0 : v + 1))
-    }, delay)
-    return () => clearTimeout(timer)
-  }, [visible])
-
-  // 新增气泡时自动滚到底部
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-  }, [visible])
-
-  const shown = SCRIPT.slice(0, visible)
-
-  // 左侧高亮：取已展示步骤中最后一个被加载的技能；未触发时回退到默认技能
-  const loadedSkill = (() => {
-    for (let i = shown.length - 1; i >= 0; i--) {
-      const s = shown[i]
-      if (s.kind === 'tool' && s.skill) return s.skill
+    if (!inView) return undefined
+    if (reduceMotion) {
+      setStage(5)
+      return undefined
     }
-    return DEFAULT_SKILL
-  })()
 
-  const activeIndex = SKILLS.findIndex((s) => s.id === loadedSkill)
+    setStage(0)
+    const delays = [500, 900, 1050, 1100, 1000]
+    let elapsed = 0
+    const timers = delays.map((delay, index) => {
+      elapsed += delay
+      return window.setTimeout(() => setStage((index + 1) as Stage), elapsed)
+    })
+    return () => timers.forEach((timer) => window.clearTimeout(timer))
+  }, [inView, reduceMotion])
+
+  const activePhase = stage === 0 ? -1 : Math.min(stage - 1, PHASES.length)
+  const progress = Math.min(1, stage / 5)
 
   return (
-    <section className="relative border-y border-white/5 bg-white/2 py-24">
-      <div className="mx-auto max-w-6xl px-6">
-        <div className="mb-14 text-center">
-          <p className="mb-3 flex items-center justify-center gap-2 text-sm font-medium uppercase tracking-widest text-primary">
-            <Sparkles className="h-4 w-4" />
-            Live Agent
-          </p>
-          <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-            看 <span className="font-serif font-semibold">Artoo</span> 自主检索与推理
+    <section
+      ref={sectionRef}
+      id="agent-demo"
+      className="relative overflow-hidden border-t border-white/5 bg-[#070708] py-24 sm:py-28 lg:py-32"
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(52% 48% at 76% 8%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 74%)',
+        }}
+      />
+      <div className="relative mx-auto max-w-7xl px-6">
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.35 }}
+          transition={{ duration: 0.6, ease: EASE_OUT }}
+          className="max-w-4xl"
+        >
+          <h2 className="text-balance text-4xl font-semibold tracking-[-0.04em] sm:text-5xl lg:text-6xl">
+            会回答，
+            <span className="text-white/38">也会决定下一步。</span>
           </h2>
-          <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-white/55">
-            技能按需渐进式加载——只在需要时读取。每一轮的思考、工具调用与技能加载全程可视。
+          <p className="mt-5 max-w-2xl text-base leading-8 text-white/52">
+            从理解任务、选择工具到观察结果、决定是否继续，Artoo 用可审计的 ReAct
+            循环完成一次真实任务。
           </p>
-        </div>
+        </motion.div>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
-          {/* 左侧：技能列表（与右侧对话联动，高亮滑动过渡） */}
-          <div className="rounded-2xl border border-white/8 bg-[#0a0f15]/60 p-5">
-            <p className="mb-4 font-mono text-xs text-white/40">/mnt/skills/</p>
-            <div className="relative">
-              {/* 滑动高亮条：按激活技能 index 平移 */}
-              <span
-                className="pointer-events-none absolute left-0 right-0 h-9 rounded-md bg-primary/10 transition-all duration-500 ease-out"
-                style={{ transform: `translateY(${activeIndex * 36}px)`, opacity: activeIndex < 0 ? 0 : 1 }}
-              />
-              <ul className="relative space-y-0">
-                {SKILLS.map((skill) => {
-                  const active = skill.id === loadedSkill
-                  const FolderIcon = active ? FolderOpen : Folder
-                  return (
-                    <li key={skill.id}>
+        <div className="mt-12 grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]">
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 28 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.62, delay: 0.08, ease: EASE_OUT }}
+            className="overflow-hidden rounded-[28px] border border-white/8 bg-[#0a0d14]/78"
+          >
+            <div className="flex items-center justify-between border-b border-white/6 px-5 py-4 sm:px-6">
+              <span className="text-sm font-medium text-white/82">运行轨迹</span>
+              <span className="font-mono text-[11px] text-white/50">run_04f2 · 模拟会话</span>
+            </div>
+
+            <div className="p-5 sm:p-6">
+              <div className="rounded-2xl bg-white/[0.035] px-4 py-4">
+                <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.18em] text-white/50">
+                  <span>Task</span>
+                  <span>用户输入</span>
+                </div>
+                <p className="mt-2 text-[15px] leading-7 text-white/82">
+                  对比《供应商续约协议 V4》与《补充协议》，核出付款条款变化，并生成成本影响清单。
+                </p>
+              </div>
+
+              <div className="mt-7">
+                <div className="relative h-px bg-white/8">
+                  <motion.span
+                    className="absolute inset-y-0 left-0 w-full origin-left bg-linear-to-r from-primary via-[var(--chart-2)] to-[var(--chart-3)]"
+                    animate={{ scaleX: progress }}
+                    transition={{ duration: reduceMotion ? 0 : 0.45, ease: EASE_OUT }}
+                  />
+                </div>
+                <div className="mt-3 grid grid-cols-4 gap-2">
+                  {PHASES.map((phase, index) => {
+                    const complete = index < activePhase || stage === 5
+                    const active = stage < 5 && index === activePhase
+                    return (
                       <div
-                        className={`flex h-9 items-center gap-2 rounded-md px-2 text-sm transition-colors duration-300 ${
-                          active ? 'text-white' : 'text-white/40'
+                        key={phase}
+                        className={`text-xs ${
+                          complete
+                            ? 'text-white/72'
+                            : active
+                              ? 'font-medium text-[var(--chart-3)]'
+                              : 'text-white/46'
                         }`}
                       >
-                        <FolderIcon
-                          className={`h-4 w-4 shrink-0 transition-colors duration-300 ${
-                            active ? 'text-primary' : 'text-white/45'
-                          }`}
-                        />
-                        <span className={active ? 'font-medium' : ''}>{skill.name}</span>
+                        {phase}
                       </div>
-                      {active && (
-                        <div className="ml-4 flex animate-[agentFade_0.4s_ease] items-center gap-2 px-2 py-1 text-sm text-white/70">
-                          <FileText className="h-4 w-4 shrink-0 text-primary" />
-                          <span className="font-mono text-xs">SKILL.md</span>
-                        </div>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          </div>
-
-          {/* 右侧：模拟对话 */}
-          <div className="flex h-[520px] flex-col overflow-hidden rounded-2xl border border-white/8 bg-[#0a0f15]/60">
-            {/* 头部 */}
-            <div className="flex items-center gap-2 border-b border-white/8 px-5 py-3.5">
-              <span className="flex h-2 w-2 rounded-full bg-primary" />
-              <span className="text-sm font-medium text-white/80">
-                <span className="font-serif font-semibold">Artoo</span> Agent
-              </span>
-            </div>
-
-            {/* 消息区 */}
-            <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
-              {shown.map((step, i) => (
-                <div key={i} className="animate-[agentFade_0.4s_ease]">
-                  <StepRow step={step} />
+                    )
+                  })}
                 </div>
-              ))}
-              {visible < SCRIPT.length && (
-                <div className="flex items-center gap-1.5 pl-1 pt-1">
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-white/40 [animation-delay:-0.3s]" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-white/40 [animation-delay:-0.15s]" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-white/40" />
-                </div>
-              )}
-            </div>
+              </div>
 
-            {/* 输入框（装饰） */}
-            <div className="border-t border-white/8 px-5 py-3.5">
-              <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/3 px-4 py-2.5">
-                <input
-                  disabled
-                  placeholder="向 Artoo 提问任何问题…"
-                  className="flex-1 bg-transparent text-sm text-white/40 outline-none placeholder:text-white/25"
+              <div className="relative mt-7 space-y-6">
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-3 left-[13px] top-3 w-px bg-linear-to-b from-primary/35 via-white/8 to-transparent"
                 />
-                <Send className="h-4 w-4 text-white/30" />
+                {TRACE_EVENTS.map((event) => (
+                  <TraceItem
+                    key={event.at}
+                    event={event}
+                    visible={stage >= event.at}
+                    reduceMotion={reduceMotion}
+                  />
+                ))}
               </div>
             </div>
-          </div>
+          </motion.div>
+
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 28 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.62, delay: 0.14, ease: EASE_OUT }}
+          >
+            <OutputPanel stage={stage} reduceMotion={reduceMotion} />
+          </motion.div>
         </div>
       </div>
     </section>

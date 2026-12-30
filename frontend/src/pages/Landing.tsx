@@ -2,68 +2,17 @@ import { Link } from 'react-router-dom'
 import {
   Github,
   ArrowRight,
-  Workflow,
 } from 'lucide-react'
 import Heatwave from '@/components/reactbits/Heatwave'
 import AgentDemo from '@/components/reactbits/AgentDemo'
+import AgentBento from '@/components/AgentBento'
 import StarBorder from '@/components/reactbits/StarBorder'
 import GradientText from '@/components/reactbits/GradientText'
-import MagicBento, { type BentoCardData } from '@/components/reactbits/MagicBento'
 import ScrollRevealText from '@/components/ScrollRevealText'
 import SiteNav from '@/components/SiteNav'
 
 // GitHub 仓库地址（按需替换为真实仓库）
 const GITHUB_URL = 'https://github.com/9ilfoyl3/artoo'
-
-// 能力 Magic Bento 卡片数据（DeerFlow 式错落布局，4列×4行铺满）
-const BENTO_CARDS: BentoCardData[] = [
-  {
-    label: 'ReAct Agent',
-    title: '真正的 ReAct Agent',
-    description:
-      '大模型在 Think → Act → Observe 循环中自主调用工具、分析结果、决定停止时机，而非固定流水线编排。',
-    spanClass: 'lg:col-start-1 lg:col-span-2 lg:row-start-1',
-  },
-  {
-    label: 'Knowledge Graph',
-    title: '知识图谱增强检索',
-    description:
-      '文档入库后自动用 LLM 抽取实体与关系、归一化消歧并幂等写入 Neo4j；GraphRetriever 作为第四路并入混合检索，通过实体桥接召回纯向量召不回的关联内容，并以力导向图交互浏览、钻取邻居、溯源原文。可整体开关，故障时优雅降级、不影响主链路。',
-    spanClass: 'lg:col-start-3 lg:col-span-2 lg:row-start-1 lg:row-span-2',
-  },
-  {
-    label: 'Retrieval',
-    title: '四路混合检索',
-    description: 'Dense 语义 + Sparse 稀疏 + BM25 全文 + Graph 图谱并行召回，RRF 融合 + Rerank 精排 + MMR 去冗余 + 父块扩展。',
-    spanClass: 'lg:col-start-1 lg:row-start-2',
-  },
-  {
-    label: 'Evidence-First',
-    title: 'Evidence-First 纪律',
-    description: 'Progressive RAG 提示词强制"先检索、深读 chunk、再作答"，引用溯源、拒绝臆造。',
-    spanClass: 'lg:col-start-2 lg:row-start-2',
-  },
-  {
-    label: 'Tools & MCP',
-    title: '可扩展工具生态',
-    description:
-      '内置知识检索、关键词匹配、深度阅读、附件阅读、网页搜索、思考、技能加载等工具，并支持接入远程 MCP Server，按需渐进式加载技能。',
-    spanClass: 'lg:col-start-1 lg:col-span-2 lg:row-start-3 lg:row-span-2',
-  },
-  {
-    label: 'Governance',
-    title: '多租户与权限治理',
-    description: '固定角色 + 归属轴 RBAC，知识库私有 / 组织可见 + 点对点共享，图谱数据按租户与 KB 硬隔离，超级管理员、邀请注册与审计日志。',
-    spanClass: 'lg:col-start-3 lg:col-span-2 lg:row-start-3',
-  },
-  {
-    label: 'Free & Open Source',
-    title: '开源免费 · 私有可控',
-    description:
-      'MIT 协议开源，自托管、完全自主可控。所有 AI 推理通过 HTTP 调用外部服务，后端轻量，支持内网离线部署。',
-    spanClass: 'lg:col-start-3 lg:col-span-2 lg:row-start-4',
-  },
-]
 
 export default function Landing() {
   return (
@@ -114,29 +63,7 @@ export default function Landing() {
       {/* Live Agent 演示 */}
       <AgentDemo />
 
-      {/* 能力 + ReAct 循环（Magic Bento） */}
-      <section className="relative mx-auto max-w-6xl px-6 py-24">
-        <div className="mb-16 text-center">
-          <p className="mb-3 flex items-center justify-center gap-2 text-sm font-medium uppercase tracking-widest text-primary">
-            <Workflow className="h-4 w-4" />
-            Core Capabilities
-          </p>
-          <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-            为可追溯问答而生的能力栈
-          </h2>
-        </div>
-
-        <MagicBento
-          cards={BENTO_CARDS}
-          glowColor="var(--primary)"
-          enableTilt
-          enableMagnetism
-          enableStars
-          enableSpotlight
-          enableBorderGlow
-          clickEffect
-        />
-      </section>
+      <AgentBento />
 
       {/* CTA：加入社群 */}
       <section className="relative px-6 py-16">

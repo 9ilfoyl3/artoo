@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/feature/2026-12-30-landing-react-agent-demo-and-bento.md .agents/notes/implemented/feature/2026-12-30-landing-react-agent-demo-and-bento.zh.md
+2026-12-30-landing-react-agent-demo-and-bento.md: 0b02e9dfd959500a74dd0b43e9681767a278ead2
+2026-12-30-landing-react-agent-demo-and-bento.zh.md: 93a8a8608b2cb56ae953113ae4a9a7a3e39427a2

@@ -6,6 +6,7 @@ export interface BentoCardData {
   title: string
   description: string
   label: string
+  tags?: string[]
   icon?: LucideIcon
   /** lg 布局下的额外 grid 跨度类名，用于拼出错落的 bento 布局 */
   spanClass?: string
@@ -466,7 +467,7 @@ const MagicBento: React.FC<MagicBentoProps> = ({
           const inner = (
             <>
               <div className="relative">
-                <span className="text-xs font-medium uppercase tracking-widest text-white/40">
+                <span className="text-xs font-medium uppercase tracking-widest text-white/58">
                   {card.label}
                 </span>
               </div>
@@ -474,9 +475,14 @@ const MagicBento: React.FC<MagicBentoProps> = ({
                 <h3 className={`mb-2 text-lg font-semibold text-white ${textAutoHide ? 'line-clamp-1' : ''}`}>
                   {card.title}
                 </h3>
-                <p className={`text-sm leading-relaxed text-white/55 ${textAutoHide ? 'line-clamp-2' : ''}`}>
+                <p className={`text-sm leading-relaxed text-white/64 ${textAutoHide ? 'line-clamp-2' : ''}`}>
                   {card.description}
                 </p>
+                {card.tags?.length ? (
+                  <p className="mt-4 font-mono text-[11px] leading-5 text-[var(--chart-3)]">
+                    {card.tags.join(' · ')}
+                  </p>
+                ) : null}
               </div>
             </>
           )
