@@ -1,4 +1,5 @@
 from pathlib import Path
+import base64
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -60,3 +61,80 @@ def test_warm_http_creates_owner_container_before_first_exec(tmp_path):
     second = client.post("/v1/warm", json={"tenant_id": "t1", "owner_id": "u1"})
     assert second.status_code == 200
     assert len(runtime.created) == 1
+
+
+def test_write_work_file_http_contract_and_path_validation(tmp_path):
+    mgr = SandboxManager(runtime=FakeRuntime(), root=tmp_path, image="aio:test")
+    client = TestClient(SandboxApp(mgr).app)
+    response = client.post("/v1/write-work-file", json={
+        "tenant_id": "t1",
+        "owner_id": "u1",
+        "session_id": "s1",
+        "path": ".artoo/logs/bash/output.log",
+        "content": "full output\n",
+    })
+
+    assert response.status_code == 200
+    assert response.json() == {"path": ".artoo/logs/bash/output.log"}
+    work_root = tmp_path / "t1" / "u1" / "sessions" / "s1" / "work"
+    assert (work_root / ".artoo/logs/bash/output.log").read_text() == "full output\n"
+
+    escaped = client.post("/v1/write-work-file", json={
+        "tenant_id": "t1",
+        "owner_id": "u1",
+        "session_id": "s1",
+        "path": "../s2/output.log",
+        "content": "nope",
+    })
+    assert escaped.status_code == 400
+
+
+def test_read_work_file_http_contract(tmp_path):
+    mgr = SandboxManager(runtime=FakeRuntime(), root=tmp_path, image="aio:test")
+    work_root = tmp_path / "t1" / "u1" / "sessions" / "s1" / "work"
+    image_path = work_root / ".artoo/previews/page.png"
+    image_path.parent.mkdir(parents=True)
+    image_path.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+    client = TestClient(SandboxApp(mgr).app)
+
+    response = client.post("/v1/read-work-file", json={
+        "tenant_id": "t1",
+        "owner_id": "u1",
+        "session_id": "s1",
+        "path": ".artoo/previews/page.png",
+    })
+
+    assert response.status_code == 200
+    assert response.content == b"\x89PNG\r\n\x1a\npayload"
+
+
+def test_write_binary_work_file_http_contract(tmp_path):
+    mgr = SandboxManager(runtime=FakeRuntime(), root=tmp_path, image="aio:test")
+    client = TestClient(SandboxApp(mgr).app)
+    payload = b"\x00\xffskill"
+
+    response = client.post("/v1/write-work-file", json={
+        "tenant_id": "t1",
+        "owner_id": "u1",
+        "session_id": "s1",
+        "path": ".artoo/skills/demo/asset.bin",
+        "content_base64": base64.b64encode(payload).decode("ascii"),
+        "mode": 0o755,
+    })
+
+    assert response.status_code == 200
+    target = (
+        tmp_path / "t1" / "u1" / "sessions" / "s1" / "work" /
+        ".artoo/skills/demo/asset.bin"
+    )
+    assert target.read_bytes() == payload
+
+    invalid = client.post("/v1/write-work-file", json={
+        "tenant_id": "t1",
+        "owner_id": "u1",
+        "session_id": "s1",
+        "path": ".artoo/skills/demo/other.bin",
+        "content": "text",
+        "content_base64": "dGV4dA==",
+    })
+    assert invalid.status_code == 400

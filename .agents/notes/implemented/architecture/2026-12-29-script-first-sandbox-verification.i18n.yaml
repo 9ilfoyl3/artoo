@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record: the Git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record both hashes with:
+#   git hash-object .agents/notes/implemented/architecture/2026-12-29-script-first-sandbox-verification.md .agents/notes/implemented/architecture/2026-12-29-script-first-sandbox-verification.zh.md
+2026-12-29-script-first-sandbox-verification.md: 6aeb20a7f1480563f17454581fdf54b52f8e2125
+2026-12-29-script-first-sandbox-verification.zh.md: d47606c8356f36e7c7e268dea63dcb3acde00ec2

@@ -1,4 +1,5 @@
 from pathlib import Path
+import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -86,6 +87,68 @@ def test_path_escape_rejected(tmp_path):
         assert "workdir" in str(exc)
     else:
         raise AssertionError("expected path escape rejection")
+
+
+def test_write_work_file_persists_inside_session_workspace(tmp_path):
+    mgr, _ = manager(tmp_path)
+    saved = mgr.write_work_file(
+        "t1",
+        "u1",
+        "s1",
+        ".artoo/logs/bash/output.log",
+        "complete output\n",
+    )
+
+    assert saved == ".artoo/logs/bash/output.log"
+    work_root = tmp_path / "t1" / "u1" / "sessions" / "s1" / "work"
+    assert (work_root / saved).read_text() == "complete output\n"
+
+    try:
+        mgr.write_work_file("t1", "u1", "s1", "../s2/output.log", "escape")
+    except ValueError as exc:
+        assert "escapes" in str(exc)
+    else:
+        raise AssertionError("expected work file escape rejection")
+
+
+def test_read_work_file_returns_session_bytes_and_rejects_escape(tmp_path):
+    mgr, _ = manager(tmp_path)
+    work_root = tmp_path / "t1" / "u1" / "sessions" / "s1" / "work"
+    image_path = work_root / ".artoo/previews/page.png"
+    image_path.parent.mkdir(parents=True)
+    image_path.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+
+    assert mgr.read_work_file(
+        "t1",
+        "u1",
+        "s1",
+        ".artoo/previews/page.png",
+    ) == b"\x89PNG\r\n\x1a\npayload"
+
+    try:
+        mgr.read_work_file("t1", "u1", "s1", "../s2/image.png")
+    except ValueError as exc:
+        assert "escapes" in str(exc)
+    else:
+        raise AssertionError("expected work file read escape rejection")
+
+
+def test_write_work_file_persists_binary_content_and_mode(tmp_path):
+    mgr, _ = manager(tmp_path)
+    payload = b"\x00\xffskill"
+
+    saved = mgr.write_work_file(
+        "t1",
+        "u1",
+        "s1",
+        ".artoo/skills/demo/scripts/run.sh",
+        payload,
+        mode=0o755,
+    )
+
+    target = tmp_path / "t1" / "u1" / "sessions" / "s1" / "work" / saved
+    assert target.read_bytes() == payload
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755
 
 
 def test_owner_container_id_is_rediscovered_after_manager_restart(tmp_path):

@@ -231,3 +231,54 @@ class SandboxManager:
         if not candidate.is_file():
             raise FileNotFoundError(path)
         return candidate.read_bytes()
+
+    def write_work_file(
+        self,
+        tenant_id: str,
+        owner_id: str,
+        session_id: str,
+        path: str,
+        content: str | bytes,
+        mode: int | None = None,
+    ) -> str:
+        session_dir = self._ensure_workspace(tenant_id, owner_id, session_id)
+        work_root = (session_dir / "work").resolve()
+        raw_path = (path or "").strip()
+        if not raw_path:
+            raise ValueError("work file path is required")
+        candidate = Path(raw_path)
+        if candidate.is_absolute():
+            raise ValueError("work file path must be relative to the session work directory")
+        target = Path(_checked_relative_workdir(raw_path, work_root))
+        if target == work_root:
+            raise ValueError("work file path must name a file")
+        if mode is not None and (mode < 0 or mode > 0o777):
+            raise ValueError("work file mode must be between 000 and 777")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding="utf-8")
+        if mode is not None:
+            target.chmod(mode)
+        return target.relative_to(work_root).as_posix()
+
+    def read_work_file(
+        self,
+        tenant_id: str,
+        owner_id: str,
+        session_id: str,
+        path: str,
+    ) -> bytes:
+        session_dir = self._ensure_workspace(tenant_id, owner_id, session_id)
+        work_root = (session_dir / "work").resolve()
+        raw_path = (path or "").strip()
+        if not raw_path:
+            raise ValueError("work file path is required")
+        candidate = Path(raw_path)
+        if candidate.is_absolute():
+            raise ValueError("work file path must be relative to the session work directory")
+        target = Path(_checked_relative_workdir(raw_path, work_root))
+        if not target.is_file():
+            raise FileNotFoundError(path)
+        return target.read_bytes()

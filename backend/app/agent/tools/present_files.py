@@ -21,7 +21,11 @@ class PresentFilesTool(BaseTool):
 
     @property
     def description(self) -> str:
-        return "Publish files from the current session's outputs directory for user download."
+        return (
+            "Publish files from the current session's outputs directory for user "
+            "download. Bash must write the file to ../outputs/<name>; pass "
+            "outputs/<name> here. A ./outputs directory inside work is not valid."
+        )
 
     @property
     def parameters(self) -> dict:
@@ -46,14 +50,36 @@ class PresentFilesTool(BaseTool):
                 if normalized_session != ctx.session_id:
                     return ToolResult(success=False, error="artifact path must belong to current session outputs")
             if not (path.startswith("outputs/") or marker in path):
-                return ToolResult(success=False, error="artifact path must be under current session outputs")
-            data = await self.sandbox_client.read_artifact(
-                tenant_id=ctx.tenant_id,
-                owner_id=ctx.subject_id,
-                session_id=ctx.session_id,
-                path=path,
+                return ToolResult(
+                    success=False,
+                    error=(
+                        "artifact path must use outputs/<name>. Bash must write the "
+                        "file to ../outputs/<name>; ./outputs inside work is not the "
+                        "session output directory"
+                    ),
+                )
+            name = (
+                path.removeprefix("outputs/")
+                if path.startswith("outputs/")
+                else path.rsplit("/", 1)[-1]
             )
-            name = path.split("/", 1)[-1] if path.startswith("outputs/") else path.rsplit("/", 1)[-1]
+            try:
+                data = await self.sandbox_client.read_artifact(
+                    tenant_id=ctx.tenant_id,
+                    owner_id=ctx.subject_id,
+                    session_id=ctx.session_id,
+                    path=path,
+                )
+            except FileNotFoundError:
+                return ToolResult(
+                    success=False,
+                    error=(
+                        f"outputs/{name} does not exist in the session output "
+                        "directory. Write the deliverable to "
+                        f"../outputs/{name} from bash before "
+                        "calling present_files; do not use ./outputs inside work"
+                    ),
+                )
             published.append(await self.artifact_service.publish_bytes(
                 tenant_id=ctx.tenant_id,
                 owner_id=ctx.subject_id,
