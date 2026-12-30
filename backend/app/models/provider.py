@@ -68,6 +68,8 @@ class StreamChunk:
 class LLMProvider(ABC):
     """大语言模型 Provider 抽象基类"""
 
+    supports_image_input: bool = False
+
     # Bounded fallback for callers that did not configure an output limit.
     # Explicit model/request max_tokens always wins. This mirrors Pi's
     # request-level maxTokens ceiling without mutating model configuration.

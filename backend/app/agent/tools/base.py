@@ -8,6 +8,15 @@ from typing import Any
 ToolProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
 
+@dataclass(frozen=True)
+class ToolImage:
+    """One image returned by a tool for a vision-capable model."""
+
+    data: bytes
+    mime_type: str
+    name: str = ""
+
+
 @dataclass
 class ToolResult:
     """工具执行结果"""
@@ -18,6 +27,8 @@ class ToolResult:
     error: str = ""
     # 仅供宿主/前端渲染的通用结构化结果；原始 output 仍只进入模型上下文。
     structured_content: dict[str, Any] | None = None
+    # 真实图片输入块。非视觉模型只看到文本占位，不接收二进制内容。
+    images: list[ToolImage] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

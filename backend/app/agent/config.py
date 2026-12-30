@@ -84,6 +84,9 @@ class AgentConfig:
     # 工具输出最大字符数，超过时截断（保留头尾）
     max_tool_output_chars: int = 16000
 
+    # 当前模型配置是否支持图片输入。关闭时图片结果只返回文本占位。
+    supports_image_input: bool = False
+
     # 记忆合并触发阈值（占 max_context_tokens 的比例，有效范围 0-1）
     consolidation_threshold: float = 0.5
 

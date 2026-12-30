@@ -16,6 +16,11 @@ AIO execution surface. `sandbox-manager` owns the Docker daemon, creates one
 container per `(tenant_id, subject_id)`, mounts only that owner's workspace, and
 routes each execution to a session-specific `work/uploads/outputs` directory.
 Idle containers are reclaimed while workspaces remain on the host volume.
+`bash` starts in `work`; final deliverables are written to the sibling
+`../outputs` directory and presented to the API-root-relative `outputs/<name>`
+path. A `work/outputs` directory is not a delivery directory: tool descriptions
+call out the distinction and a missing presentation path returns an error that
+states both the required write location and publication path.
 
 The Agent exposes one workspace capability, `bash`, and one delivery capability,
 `present_files`. `bash` streams stdout/stderr through the existing
@@ -24,8 +29,10 @@ accepts only the current session's `outputs` directory, writes bytes to
 MinIO/S3, and creates immutable `Artifact`/`ArtifactVersion` rows. The frontend
 downloads through an authenticated API request and renders an artifact card.
 
-The runtime image is a thin `artoo-aio` derived from the official AIO image,
-preinstalling pinned `python-docx`; the official image remains the build base.
+The derived `artoo-aio` image adds pinned `python-docx`, Noto CJK font
+coverage, and LibreOffice Writer/Calc/Draw/Impress with its GTK UI and UNO
+bindings to the official AIO base so scripts can preview and inspect generated
+deliverables in the sandbox's existing virtual display.
 An Agent request warms the owner container asynchronously before the first
 model round, with an owner-level lock shared by `warm` and `exec`. The first
 `bash` therefore normally runs against an already started container.
@@ -45,7 +52,13 @@ conclusions. The prompt remains domain-neutral rather than embedding legal,
 drafting, or other specialized workflows. When a formal document is requested,
 the sandbox guidance prefers an editable DOCX generated with `python-docx`
 unless the user explicitly asks for TXT, Markdown, PDF, or another format, and
-requires validation before `present_files`.
+requires real-environment verification before `present_files`. The generic
+verification contract, output spill behavior, and progress coalescing are
+specified in
+[Script-first sandbox verification and bounded output evidence](2026-12-29-script-first-sandbox-verification.md).
+Image-capable tool result transport and its configuration boundary are
+specified in
+[Tool-result image input for vision-capable models](2026-12-29-tool-result-image-input.md).
 
 When a provider returns `finish_reason=length`, truncated tool calls are never
 executed; each receives a failed tool result so the model can re-issue a
@@ -86,9 +99,10 @@ from the persisted owner mapping and workspace, while the final artifact stays
 available after the container is recycled.
 
 The manager does not provide kernel isolation, multi-host scheduling, or a
-complete interactive terminal. Office preview rendering is deferred; the first
-version guarantees generation, validation, publication and download for the
-supported formats.
+complete interactive terminal. User-facing server-side Office preview rendering
+is deferred; the sandbox contains native application preview and API
+capabilities for agent verification, while publication and download remain the
+delivery path.
 
 Sandbox tools are registered as infrastructure capabilities when
 `SANDBOX_ENABLED=true`, independent of a preset's retrieval-tool whitelist. If

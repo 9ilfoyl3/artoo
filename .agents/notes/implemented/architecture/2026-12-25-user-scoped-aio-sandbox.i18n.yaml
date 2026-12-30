@@ -2,5 +2,5 @@
 # last confirmed-consistent state. Both languages carry equal authority; after
 # editing either side, bring the other along and re-record both hashes with:
 #   git hash-object .agents/notes/implemented/architecture/2026-12-25-user-scoped-aio-sandbox.md .agents/notes/implemented/architecture/2026-12-25-user-scoped-aio-sandbox.zh.md
-2026-12-25-user-scoped-aio-sandbox.md: 2d8da8212bd4f3ad0ffa75200c38ab91c3ddef3b
-2026-12-25-user-scoped-aio-sandbox.zh.md: 3c8234e817f157e3143d6bf34480948a2fea2af6
+2026-12-25-user-scoped-aio-sandbox.md: 4f7e5d397e62333968dc2c3cc851feb8d0a2d0e4
+2026-12-25-user-scoped-aio-sandbox.zh.md: 5fa27f00c7561b2affcd2e4d71e689c4d52e2bda

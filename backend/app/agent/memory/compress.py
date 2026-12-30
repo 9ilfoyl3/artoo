@@ -121,7 +121,10 @@ def compress_context(
     # 定位当前轮 user 查询：从尾部向前找最后一条 role == "user" 的消息。
     last_user_idx = len(messages) - 1
     for i in range(len(messages) - 1, 0, -1):
-        if messages[i].get("role") == "user":
+        if (
+            messages[i].get("role") == "user"
+            and not messages[i].get("_artoo_tool_image_result")
+        ):
             last_user_idx = i
             break
 

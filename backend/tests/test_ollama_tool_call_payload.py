@@ -55,3 +55,39 @@ def test_ollama_payload_uses_bounded_default_output_budget():
     payload = llm._build_payload([], stream=True)
 
     assert payload["options"]["num_predict"] == llm.default_max_output_tokens
+
+
+def test_ollama_payload_translates_openai_image_content_blocks():
+    llm = OllamaLLM("http://localhost:11434", "qwen-vl")
+    payload = llm._build_payload(
+        [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Inspect this preview"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,AAAA"},
+                },
+            ],
+        }],
+        stream=False,
+    )
+    message = payload["messages"][0]
+
+    assert message["content"] == "Inspect this preview"
+    assert message["images"] == ["AAAA"]
+
+
+def test_vllm_payload_keeps_multimodal_content_blocks():
+    llm = VllmLLM("http://localhost:8001/v1", "qwen-vl")
+    messages = [{
+        "role": "user",
+        "content": [{
+            "type": "image_url",
+            "image_url": {"url": "data:image/png;base64,AAAA"},
+        }],
+    }]
+
+    payload = llm._build_payload(messages, stream=False)
+
+    assert payload["messages"] == messages

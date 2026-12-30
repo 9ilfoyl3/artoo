@@ -6,7 +6,7 @@ from app.agent.config import AgentConfig
 from app.agent.content_classifier import PlainContentClassifier
 from app.agent.engine import AgentEngine
 from app.agent.events import EventBus, EventType
-from app.agent.tools.base import BaseTool, ToolResult
+from app.agent.tools.base import BaseTool, ToolImage, ToolResult
 from app.agent.tools.registry import ToolRegistry
 from app.api.chat import _agent_event_to_sse
 from app.api.chat import _reconstruct_assistant_turn
@@ -53,6 +53,33 @@ class EchoTool(BaseTool):
         )
 
 
+class ImageTool(BaseTool):
+    @property
+    def name(self) -> str:
+        return "image_tool"
+
+    @property
+    def description(self) -> str:
+        return "Return a test image"
+
+    @property
+    def parameters(self) -> dict:
+        return {"type": "object", "properties": {}}
+
+    async def execute(self, args: dict) -> ToolResult:
+        return ToolResult(
+            success=True,
+            output="image ready",
+            images=[
+                ToolImage(
+                    data=b"\x89PNG\r\n\x1a\npayload",
+                    mime_type="image/png",
+                    name="preview.png",
+                )
+            ],
+        )
+
+
 def _engine(responses: list[list[StreamChunk]]):
     llm = ScriptedLLM(responses)
     registry = ToolRegistry()
@@ -71,6 +98,24 @@ def _engine(responses: list[list[StreamChunk]]):
         bus,
     )
     return engine, llm, events
+
+
+def _image_engine(responses: list[list[StreamChunk]], *, supports_image_input: bool):
+    llm = ScriptedLLM(responses)
+    registry = ToolRegistry()
+    registry.register(ImageTool())
+    bus = EventBus()
+    engine = AgentEngine(
+        AgentConfig(
+            system_prompt="test",
+            max_iterations=3,
+            supports_image_input=supports_image_input,
+        ),
+        llm,
+        registry,
+        bus,
+    )
+    return engine, llm
 
 
 def test_native_reasoning_and_natural_text_stop():
@@ -108,6 +153,61 @@ def test_short_followup_inherits_history_language_in_engine_contract():
 
     assert state.final_answer == "继续内容"
     assert "最终回答必须使用中文" in llm.messages_by_call[0][-1]["content"]
+
+
+def test_vision_model_receives_tool_images_as_multimodal_user_content():
+    engine, llm = _image_engine(
+        [
+            [StreamChunk(
+                tool_calls=[LLMToolCall("img-1", "image_tool", "{}")],
+                finish_reason="tool_calls",
+            )],
+            [StreamChunk(content="继续生成最终回答", finish_reason="stop")],
+        ],
+        supports_image_input=True,
+    )
+
+    state = asyncio.run(engine.execute("session", "检查图片"))
+
+    assert state.final_answer == "继续生成最终回答"
+    second_call_messages = llm.messages_by_call[1]
+    image_messages = [
+        message for message in second_call_messages
+        if isinstance(message.get("content"), list)
+    ]
+    assert len(image_messages) == 1
+    blocks = image_messages[0]["content"]
+    image_block = next(block for block in blocks if block["type"] == "image_url")
+    assert image_block["image_url"]["url"].startswith(
+        "data:image/png;base64,"
+    )
+    assert "Images returned by tool image_tool" in blocks[0]["text"]
+
+
+def test_non_vision_model_receives_image_omission_instead_of_image_payload():
+    engine, llm = _image_engine(
+        [
+            [StreamChunk(
+                tool_calls=[LLMToolCall("img-1", "image_tool", "{}")],
+                finish_reason="tool_calls",
+            )],
+            [StreamChunk(content="使用程序化检查", finish_reason="stop")],
+        ],
+        supports_image_input=False,
+    )
+
+    asyncio.run(engine.execute("session", "检查图片"))
+
+    second_call_messages = llm.messages_by_call[1]
+    assert not any(
+        isinstance(message.get("content"), list)
+        for message in second_call_messages
+    )
+    tool_message = next(
+        message for message in second_call_messages
+        if message.get("role") == "tool"
+    )
+    assert "image result(s) omitted" in tool_message["content"]
 
 
 def test_plain_content_before_tools_is_reasoning_then_loop_continues():

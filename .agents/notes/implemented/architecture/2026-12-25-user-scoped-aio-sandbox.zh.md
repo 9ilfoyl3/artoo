@@ -14,6 +14,10 @@ Artoo 保留现有 FastAPI/ReAct 运行时，增加可选的用户级 AIO 执行
 `sandbox-manager` 独占 Docker daemon，按 `(tenant_id, subject_id)` 创建一个
 容器，只挂载该 owner 的工作区，并将每次执行路由到会话独立的
 `work/uploads/outputs` 目录。空闲容器会被回收，但工作区保留在宿主机卷。
+`bash` 以 `work` 为工作目录；最终交付物写入同级的 `../outputs`，向
+`present_files` 传入 API 根目录相对的 `outputs/<name>`。`work/outputs`
+不是交付目录：工具描述明确区分两者，缺失的发布路径会返回同时说明写入位置与
+发布路径的错误。
 
 Agent 只暴露一个工作区能力 `bash` 和一个交付能力 `present_files`。`bash`
 通过现有 `tool_progress` SSE 生命周期流式上报 stdout/stderr，并持久化执行事件。
@@ -21,10 +25,11 @@ Agent 只暴露一个工作区能力 `bash` 和一个交付能力 `present_files
 不可变的 `Artifact`/`ArtifactVersion` 记录。前端通过带鉴权的 API 请求下载，
 并渲染产物卡片。
 
-运行镜像采用从官方 AIO 镜像派生的薄镜像 `artoo-aio`，只预装固定版本的
-`python-docx`，官方镜像仍作为构建基础。Agent 请求会在第一轮模型调用前异步预热
-owner 容器，`warm` 与 `exec` 共享 owner 级锁，因此首次 `bash` 通常面对的是已经
-启动的容器。
+派生镜像 `artoo-aio` 在官方 AIO 镜像基础上增加固定版本 `python-docx`、Noto
+CJK 字体覆盖，以及带 GTK 界面和 UNO 绑定的 LibreOffice
+Writer/Calc/Draw/Impress，使模型脚本能在沙箱已有的虚拟显示中预览并检查生成的
+交付物。Agent 请求会在第一轮模型调用前异步预热 owner 容器，`warm` 与 `exec`
+共享 owner 级锁，因此首次 `bash` 通常面对的是已经启动的容器。
 
 ## 提示词与循环加固
 
@@ -36,7 +41,10 @@ owner 容器，`warm` 与 `exec` 共享 owner 级锁，因此首次 `bash` 通�
 推理聚焦下一步行动而不是重复结论。提示词保持领域中性，不内置法律、文书或其他
 专业工作流。当用户要求正式文档时，沙箱引导优先使用 `python-docx` 生成可编辑
 DOCX，除非用户明确要求 TXT、Markdown、PDF 或其他格式；调用 `present_files`
-之前必须校验生成的文档。
+之前必须在真实执行环境中验证结果。通用验证契约、完整输出落盘和进度合并规则见
+[脚本优先的沙箱校验与有界输出证据](2026-12-29-script-first-sandbox-verification.zh.md)。
+支持视觉的模型如何接收图片工具结果及其配置边界见
+[视觉模型的图片工具结果输入](2026-12-29-tool-result-image-input.zh.md)。
 
 当 provider 返回 `finish_reason=length` 时，被截断的工具调用绝不执行；每个调用
 都会收到失败工具结果，让模型重新发起更小的调用。普通文本被截断时，如果还有
@@ -67,8 +75,9 @@ shell、文件和 Office 能力。`bash` 保持模型接口很小，而技能和
 官方 AIO 容器、每个会话一个工作区，以及带鉴权的产物 API。容器丢失后可以从
 持久化的 owner 映射和工作区恢复，最终产物在容器回收后仍可下载。
 
-manager 不提供内核级隔离、多主机调度或完整交互终端。Office 预览渲染延后；
-首版保证支持格式的生成、校验、发布和下载。
+manager 不提供内核级隔离、多主机调度或完整交互终端。面向用户的服务端 Office
+预览仍然延后；沙箱内已提供原生应用预览与 API 能力供 Agent 验证，交付仍走发布
+与下载路径。
 
 当 `SANDBOX_ENABLED=true` 时，沙箱工具作为基础设施能力注册，不受预设检索工具
 白名单限制。开关为 false 时，两个工具都不会注册，提示词也不会宣称其可用；

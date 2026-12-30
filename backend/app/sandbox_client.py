@@ -95,3 +95,26 @@ class SandboxClient:
             )
             response.raise_for_status()
             return str(response.json()["path"])
+
+    async def read_work_file(
+        self,
+        *,
+        tenant_id: str,
+        owner_id: str,
+        session_id: str,
+        path: str,
+    ) -> bytes:
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            response = await client.post(
+                f"{self.base_url}/v1/read-work-file",
+                json={
+                    "tenant_id": tenant_id,
+                    "owner_id": owner_id,
+                    "session_id": session_id,
+                    "path": path,
+                },
+            )
+            if response.status_code == 404:
+                raise FileNotFoundError(path)
+            response.raise_for_status()
+            return response.content

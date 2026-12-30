@@ -63,6 +63,7 @@ def _migration_statements() -> list[str]:
         # （思考是否开启由智能体预设独占控制，thinking_control 仅决定写入 API 的字段格式）
         "ALTER TABLE llm_configs ADD COLUMN vendor VARCHAR",
         "ALTER TABLE llm_configs ADD COLUMN thinking_control VARCHAR",
+        "ALTER TABLE llm_configs ADD COLUMN supports_image_input BOOLEAN NOT NULL DEFAULT FALSE",
         # 文档表新增字段
         "ALTER TABLE documents ADD COLUMN folder_id VARCHAR REFERENCES folders(id)",
         # 文档表新增进度追踪字段

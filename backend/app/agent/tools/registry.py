@@ -115,6 +115,7 @@ class ToolRegistry:
                 data=result.data,
                 error=result.error,
                 structured_content=result.structured_content,
+                images=result.images,
             )
 
         # 失败时追加 error hint 引导 LLM 换策略
@@ -125,6 +126,7 @@ class ToolRegistry:
                 data=result.data,
                 error=result.error + _TOOL_ERROR_HINT,
                 structured_content=result.structured_content,
+                images=result.images,
             )
 
         return result

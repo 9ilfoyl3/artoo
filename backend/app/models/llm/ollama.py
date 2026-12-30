@@ -26,7 +26,13 @@ from app.models.provider import (
 class OllamaLLM(LLMProvider):
     """Ollama LLM Provider，基于 httpx 异步调用"""
 
-    def __init__(self, base_url: str, model: str, max_output_tokens: int | None = None):
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        max_output_tokens: int | None = None,
+        supports_image_input: bool = False,
+    ):
         """初始化 Ollama 客户端
 
         Args:
@@ -36,6 +42,7 @@ class OllamaLLM(LLMProvider):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.max_output_tokens = max_output_tokens
+        self.supports_image_input = supports_image_input
         self._client = httpx.AsyncClient(base_url=self.base_url, timeout=120.0)
 
     def _build_payload(self, messages: list[dict], stream: bool, **kwargs) -> dict:
@@ -85,8 +92,27 @@ class OllamaLLM(LLMProvider):
         normalized: list[dict] = []
         for message in messages:
             current = message
+            content = message.get("content")
+            if isinstance(content, list):
+                current = dict(current)
+                text_parts: list[str] = []
+                images: list[str] = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        text_parts.append(str(part))
+                        continue
+                    if part.get("type") == "text":
+                        text_parts.append(str(part.get("text") or ""))
+                    elif part.get("type") == "image_url":
+                        image_url = part.get("image_url") or {}
+                        url = image_url.get("url") if isinstance(image_url, dict) else image_url
+                        if isinstance(url, str) and url.startswith("data:") and "," in url:
+                            images.append(url.split(",", 1)[1])
+                current["content"] = "\n".join(text_parts)
+                if images:
+                    current["images"] = images
             if message.get("tool_calls"):
-                current = dict(message)
+                current = dict(current)
                 tool_calls: list[dict] = []
                 for call in message.get("tool_calls") or []:
                     call_copy = dict(call)
