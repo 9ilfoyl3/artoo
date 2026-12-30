@@ -1,5 +1,6 @@
 import { createEvent, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import ChatInput from './ChatInput'
@@ -222,5 +223,44 @@ describe('ChatInput PromptInput integration', () => {
     expect(preset).toHaveTextContent('智能推理')
     expect(kb.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(preset.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('inserts an enabled skill as a /skill command from the slash menu', async () => {
+    function Harness() {
+      const [input, setInput] = useState('')
+      return (
+        <ChatInput
+          {...baseProps({
+            input,
+            onInputChange: setInput,
+            skills: [
+              {
+                name: '合同审查',
+                slug: 'contract-review',
+                description: '审查合同风险',
+                source: 'builtin',
+                disable_model_invocation: false,
+                resource_count: 0,
+              },
+            ],
+          })}
+        />
+      )
+    }
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Harness />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+    const textbox = screen.getByRole('textbox')
+
+    await user.type(textbox, '/')
+    expect(screen.getByText('合同审查')).toBeInTheDocument()
+    await user.keyboard('{Enter}')
+
+    expect(textbox).toHaveValue('/skill:contract-review ')
   })
 })

@@ -2,11 +2,12 @@
 
 import os
 
-from app.agent.skills.loader import Skill, load_skill_file
+from app.agent.skills.loader import Skill, SkillResource, load_skill_file
 from app.agent.skills.manager import SkillManager, SkillMetadata
 
 __all__ = [
     "Skill",
+    "SkillResource",
     "SkillManager",
     "SkillMetadata",
     "load_skill_file",

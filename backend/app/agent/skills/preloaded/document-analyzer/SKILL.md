@@ -1,6 +1,8 @@
 ---
 name: document-analyzer
 description: 文档深度分析技能。擅长对长文档进行结构化分析、摘要提取、关键信息定位。
+metadata:
+  display-name: 文档分析器
 ---
 
 # 文档分析器

@@ -1,6 +1,8 @@
 ---
-name: 引用生成器
+name: citation-generator
 description: 为回答自动生成规范的引用与参考文献。当用户需要标注知识库内容出处、生成参考文献列表、要求"给出处/标来源/引用一下"时使用此技能。
+metadata:
+  display-name: 引用生成器
 ---
 
 # 引用生成器

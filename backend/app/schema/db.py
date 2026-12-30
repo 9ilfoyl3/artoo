@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, Float, Integer, String, Text, JSON, DateTime, ForeignKey, UniqueConstraint, func
+from sqlalchemy import Boolean, Float, Integer, LargeBinary, String, Text, JSON, DateTime, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -443,20 +443,58 @@ class CustomSkill(Base, TenantScopedMixin):
     管理权（改/删/启停）仅创建者本人。预置技能（preloaded/*/SKILL.md）走文件、全局只读，
     不入此表，与自定义技能在 SkillManager 层合并。
 
-    name 为技能标识（read_skill 工具按 name 加载）。同一 owner 下 name 唯一由 API 层保证
-    （避免与方案 B 的可空 tenant 过滤在 DB 唯一约束上纠缠）。建表经 init_db 的
-    create_all 自动创建，无需迁移脚本。
+    name 是用户可见显示名；slug 是标准 Agent Skills 标识，也是 read_skill 和 /skill
+    的稳定寻址键。同一 owner 下 slug 唯一，存量记录由迁移补齐回退值。资源文件存放在
+    custom_skill_files；新表由 create_all 创建，既有 custom_skills 表由应用管理迁移补列。
     """
     __tablename__ = "custom_skills"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     owner_user_id: Mapped[Optional[str]] = mapped_column(String, index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    description: Mapped[str] = mapped_column(String(500), nullable=False)
+    slug: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
     instructions: Mapped[str] = mapped_column(Text, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    disable_model_invocation: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    source_url: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    package_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    manifest: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    files: Mapped[list["CustomSkillFile"]] = relationship(
+        back_populates="skill",
+        cascade="all, delete-orphan",
+    )
+
+
+class CustomSkillFile(Base, TenantScopedMixin):
+    """A resource in a user-owned skill package."""
+
+    __tablename__ = "custom_skill_files"
+    __table_args__ = (
+        UniqueConstraint("skill_id", "path", name="uq_custom_skill_files_skill_path"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    skill_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("custom_skills.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    path: Mapped[str] = mapped_column(String(500), nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    executable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    content_type: Mapped[str] = mapped_column(
+        String(100), default="application/octet-stream", nullable=False
+    )
+
+    skill: Mapped["CustomSkill"] = relationship(back_populates="files")
 
 
 class ChatSession(Base, TenantScopedMixin):
@@ -489,6 +527,9 @@ class ChatMessageRecord(Base, TenantScopedMixin):
     session_id: Mapped[str] = mapped_column(String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)  # user | assistant
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    model_content: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True
+    )  # 仅用于历史回放的展开内容（如 /skill 展开），不进入用户可见消息正文
     references: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # 检索引用来源
     agent_steps: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # Agent 思考步骤
     # 用户消息携带的会话文件附件元数据（发送时绑定的已上传文件快照）。

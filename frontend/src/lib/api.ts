@@ -878,30 +878,131 @@ export const agentPresetApi = {
 export interface CustomSkillItem {
   id: string
   name: string
+  slug: string
   description: string
   instructions: string
   enabled: boolean
+  disable_model_invocation: boolean
+  source_url: string | null
+  package_hash: string | null
+  manifest: Record<string, unknown>
+  resources: Array<{
+    path: string
+    size: number
+    executable: boolean
+    content_type: string
+  }>
   created_at: string
   updated_at: string
 }
 
+export interface AvailableSkillItem {
+  slug: string
+  name: string
+  description: string
+  source: 'builtin' | 'file' | 'user' | string
+  disable_model_invocation: boolean
+  resource_count: number
+}
+
+export interface SkillImportPreviewItem {
+  path: string
+  slug: string | null
+  name: string | null
+  description: string | null
+  valid: boolean
+  error: string | null
+  resource_count: number
+  disable_model_invocation: boolean
+}
+
+export interface SkillImportPreview {
+  source_url: string
+  resolved_url: string
+  archive_sha256: string
+  items: SkillImportPreviewItem[]
+}
+
+export interface SkillImportBatchResult {
+  imported: number
+  skipped: number
+  failed: number
+  archive_sha256: string
+  items: Array<{
+    path: string
+    status: 'imported' | 'skipped' | 'failed'
+    slug: string | null
+    name: string | null
+    error: string | null
+    skill?: CustomSkillItem | null
+  }>
+}
+
 export const skillsApi = {
   list: () => request<CustomSkillItem[]>('/skills'),
+  available: (presetId?: string) =>
+    request<AvailableSkillItem[]>(
+      `/skills/available${presetId ? `?preset_id=${encodeURIComponent(presetId)}` : ''}`
+    ),
   generate: (data: { instruction: string }) =>
-    request<{ name: string; description: string; instructions: string }>('/skills/generate', {
+    request<{ name: string; slug: string; description: string; instructions: string }>('/skills/generate', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  create: (data: { name: string; description: string; instructions: string; enabled?: boolean }) =>
+  create: (data: {
+    name: string
+    slug?: string
+    description: string
+    instructions: string
+    enabled?: boolean
+    disable_model_invocation?: boolean
+  }) =>
     request<CustomSkillItem>('/skills', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  update: (id: string, data: { name?: string; description?: string; instructions?: string; enabled?: boolean }) =>
+  update: (id: string, data: {
+    name?: string
+    slug?: string
+    description?: string
+    instructions?: string
+    enabled?: boolean
+    disable_model_invocation?: boolean
+  }) =>
     request<CustomSkillItem>(`/skills/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
+  importUrl: (data: { url: string; entry_path?: string; enabled?: boolean }) =>
+    request<CustomSkillItem>('/skills/import-url', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  previewImport: (data: { url: string }) =>
+    request<SkillImportPreview>('/skills/import-url/preview', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  importBatch: (data: {
+    url: string
+    paths: string[]
+    archive_sha256?: string
+    enabled?: boolean
+  }) =>
+    request<SkillImportBatchResult>('/skills/import-url/batch', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  export: async (id: string): Promise<Blob> => {
+    const response = await fetch(`${BASE_URL}/skills/${encodeURIComponent(id)}/export`, {
+      headers: authHeaders(),
+    })
+    if (!response.ok) {
+      if (response.status === 401) handleUnauthorized()
+      throw new Error(`下载技能失败: ${response.status}`)
+    }
+    return response.blob()
+  },
   delete: (id: string) =>
     request<void>(`/skills/${id}`, { method: 'DELETE' }),
 }

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Bot, ChevronDown, Paperclip } from 'lucide-react'
+import { Bot, ChevronDown, Paperclip, Sparkles } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { PromptInput, type PromptAction, type PromptModel } from '@/components/agents/prompt-input'
 import { ContextMeter } from '@/components/agents/context-meter'
@@ -15,7 +15,7 @@ import KbSelectionList from '@/components/chat/KbSelectionList'
 import KbSelector from '@/components/chat/KbSelector'
 import SessionFileList, { type PendingSessionFile } from '@/components/chat/SessionFileList'
 import TaskList, { type TaskListItem } from '@/components/chat/TaskList'
-import type { AgentPresetItem, SessionFileResponse } from '@/lib/api'
+import type { AgentPresetItem, AvailableSkillItem, SessionFileResponse } from '@/lib/api'
 
 /** 会话上传支持的文件类型（与后端 _ALLOWED_EXTENSIONS 一致）。 */
 const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.pptx,.csv,.txt,.md,.jpg,.jpeg,.png,.mp3,.wav,.m4a,.flac,.ogg'
@@ -80,6 +80,7 @@ interface ChatInputProps {
   sessionImagePreviewUrls?: Record<string, string>
   sessionId?: string | null
   todos?: TaskListItem[]
+  skills?: AvailableSkillItem[]
 }
 
 function getClipboardFiles(data: DataTransfer): File[] {
@@ -127,6 +128,7 @@ function ChatInput({
   sessionImagePreviewUrls = {},
   sessionId = null,
   todos = [],
+  skills = [],
 }: ChatInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const reduce = useReducedMotion() ?? false
@@ -166,6 +168,16 @@ function ChatInput({
       disabled: !canUploadSessionFile || isStreaming,
     },
   ]
+
+  const commands = skills.map((skill) => ({
+    value: `skill:${skill.slug}`,
+    label: skill.name,
+    description: skill.description,
+    icon: <Sparkles />,
+  }))
+  const placeholder = centered
+    ? '今天想让 Artoo 帮你做点什么？直接输入，或敲 / 挑一个技能…'
+    : '继续聊聊吧，按 Enter 发送，或输入 / 挑一个技能…'
 
   const fileListSlot = (
     <div className="mb-2.5 flex flex-col gap-2">
@@ -257,6 +269,7 @@ function ChatInput({
         models={models}
         model={selectedModel}
         onModelChange={onModelChange}
+        commands={commands}
         actions={actions}
         onAction={(action) => {
           if (action === 'upload') fileInputRef.current?.click()
@@ -268,14 +281,14 @@ function ChatInput({
         onStop={onStop}
         minRows={centered ? 3 : 2}
         maxRows={centered ? 7 : 5}
-        placeholder={centered ? '输入问题，将基于知识库和网络搜索回答...' : '输入问题，按 Enter 发送...'}
-        aria-label={centered ? '输入问题，将基于知识库和网络搜索回答...' : '输入问题，按 Enter 发送...'}
+        placeholder={placeholder}
+        aria-label={placeholder}
         labels={{
           addToPrompt: '添加文件',
           chooseModel: selectedModelName || '模型',
           send: '发送',
           stop: '停止输出',
-          placeholder: centered ? '输入问题，将基于知识库和网络搜索回答...' : '输入问题，按 Enter 发送...',
+          placeholder,
         }}
         className="!bg-card shadow-sm"
       />
