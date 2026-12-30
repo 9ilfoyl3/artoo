@@ -416,7 +416,7 @@ function Skills() {
 
       {/* 创建/编辑对话框 */}
       <Dialog open={showDialog} onOpenChange={closeDialog}>
-        <DialogContent>
+        <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle>{editingItem ? '编辑技能' : '新建技能'}</DialogTitle>
           </DialogHeader>
