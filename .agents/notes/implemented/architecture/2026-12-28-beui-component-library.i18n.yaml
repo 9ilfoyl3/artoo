@@ -2,5 +2,5 @@
 # last confirmed-consistent state. Both languages carry equal authority; after
 # editing either side, bring the other along and re-record both hashes with:
 #   git hash-object .agents/notes/implemented/architecture/2026-12-28-beui-component-library.md .agents/notes/implemented/architecture/2026-12-28-beui-component-library.zh.md
-2026-12-28-beui-component-library.md: e51bb0f0c2b9a02c35097574adb6e3c4bb08e0fc
-2026-12-28-beui-component-library.zh.md: 27902e036e11a621d658f9cfaef60e44c7570c43
+2026-12-28-beui-component-library.md: 52c1f89279b83ffa023f479c56dcdf600862c7e3
+2026-12-28-beui-component-library.zh.md: 05cc0153a175e5a6eed29ea61e682ef3ea7bafba
